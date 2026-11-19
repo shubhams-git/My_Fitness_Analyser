@@ -3,6 +3,15 @@
 Updated: 20 November 2026 (Australia/Sydney)
 Completed increment: mobile account and sign-out review (F23/F24)
 
+Local analysis trial, 20 November 2026. A standalone report experiment adds
+recorded Weight summaries and secondary Training and Weight observations.
+The synthetic provider comparison and results are in
+[Training and Weight report provider trial](docs/REPORT_PROVIDER_TRIAL.md).
+The results favour serving recorded reports by default and keeping Cloudflare
+120B as a candidate for optional enhancement. The trial code is local and
+the hosted report routes are unchanged. Next action for this work is to wire
+the recorded reports into Training and Weight and verify their rendering.
+
 ## Implemented
 
 - Account now has a compact profile, section shortcuts, a Garmin-first task
