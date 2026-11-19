@@ -92,3 +92,45 @@ Recommendation: use the recorded report as the default. Cloudflare GPT-OSS
 120B is the leading candidate for optional AI if a subsequent experiment
 finds a specific task where it consistently adds value. The sample measures
 behavior on this account and these fixtures, and does not establish uptime.
+
+## Cloudflare hard-schema follow-up
+
+The follow-up requested `reasoning_effort: high`, put the response contract
+directly in the system prompt and repeated the verification instruction in
+the user message. The API also received a strict JSON Schema. Workers AI
+rejected the `uniqueItems` constraint. The full prompt and local Ajv validator
+retain it while the provider decoder receives the supported subset. The
+full-report runner passes successful JSON through the existing application
+validators and further checks duplicate observations, repeated units and
+incorrect rendering of signed weight changes.
+
+```powershell
+node --env-file=.env scripts/compare-report-providers.mjs cloudflare @cf/openai/gpt-oss-120b high hard
+node --env-file=.env scripts/probe-cloudflare-reports.mjs
+```
+
+The hard-schema selector chose the intended observation or skip on all
+eight generated cases, including the HRV coverage case that it missed in
+both previous passes. The prompt explicitly prioritizes material recovery
+coverage before other observations. The app generated all eight displayed
+results from its own evidence and reviewed wording.
+
+All four high-reasoning education notes passed the basic mechanical
+checks. Manual review found an irrelevant assumption about how running
+volume is averaged and an inaccurate statement about the effect of
+outliers on an average. A schema cannot evaluate those claims.
+
+The full reports used an initial completion cap of 4,096 tokens and a
+follow-up cap of 8,192. Three initial Training requests hit the lower cap.
+The final eight requests all returned HTTP 200 and finished in 36 to 100
+seconds. Seven failed the report checks during the run. The remaining Weight
+report passed the earlier checks, then failed offline replay with the final
+signed-measurement rule. The final pass was zero of eight. Issues included
+raw measurements, repeated units, unsupported fatigue inferences and
+prescribed pacing targets without evidence.
+
+Across the follow-up there were 36 synthetic requests and 7,510 neurons
+reported. Four requests returned HTTP 400 for the unsupported grammar
+constraint before the schema was adjusted. The quality results support
+shortlist selection as an experiment and leave the hosted provider
+configuration in place.

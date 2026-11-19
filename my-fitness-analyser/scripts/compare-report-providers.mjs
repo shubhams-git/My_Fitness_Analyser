@@ -48,7 +48,7 @@ function assessNote(text) {
   return { note };
 }
 
-async function probe(provider, model, task, { reasoning = 'low', cloudflareSchema = true, noteOnly = false } = {}) {
+async function probe(provider, model, task, { reasoning = 'low', cloudflareSchema = true, noteOnly = false, hard = false } = {}) {
   const cf = provider === 'cloudflare';
   const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: cloudflareKey, GEMINI_API_KEY: geminiKey } = process.env;
   const secret = cf ? cloudflareKey : geminiKey;
@@ -62,16 +62,28 @@ async function probe(provider, model, task, { reasoning = 'low', cloudflareSchem
     nextCheck: recorded.nextCheck,
     measuredFields: task.cards.find(card => card.id === recorded.observation).facts.map(fact => fact.label)
   } : task.input);
-  const schema = noteOnly ? noteSchema : enrichmentSchema;
-  const instructions = noteOnly ? noteInstructions : ENRICHMENT_INSTRUCTIONS;
+  let schema = noteOnly ? noteSchema : enrichmentSchema;
+  let instructions = noteOnly ? noteInstructions : ENRICHMENT_INSTRUCTIONS;
+  if (hard) {
+    if (!noteOnly) {
+      schema = { ...schema, properties: {
+        observation: { type: 'string', enum: ['skip', ...task.cards.map(card => card.id)] },
+        action: { type: 'string', enum: ['', ...new Set(task.cards.flatMap(card => Object.keys(card.actions)))] }
+      } };
+      instructions += ' Prioritize a documented missing-data caveat when it limits interpretation of recovery. If the cards array is empty, output exactly {"observation":"skip","action":""}. Use only an explicitly allowed action for the selected card.';
+    } else {
+      instructions += ' Speak impersonally throughout and avoid the words you and your. Explain one measurement principle, then check every claim for accuracy. Missing observations can change an average in either direction. If the explanation only restates the finding, return {"note":""}.';
+    }
+    instructions += '\nUse high reasoning effort. Take the time needed to inspect the evidence and validate your choice. Output only one JSON object. Before returning, verify these required properties, types and allowed values exactly:\n' + JSON.stringify(schema);
+  }
   const cloudflareFormat = cloudflareSchema ? {
     type: 'json_schema', json_schema: { name: 'report_enrichment', schema, strict: true }
   } : { type: 'json_object' };
   const body = cf ? {
-    model, reasoning_effort: reasoning, max_tokens: 1400, response_format: cloudflareFormat,
+    model, reasoning_effort: hard ? 'high' : reasoning, max_tokens: hard ? 4096 : 1400, response_format: cloudflareFormat,
     messages: [
       { role: 'system', content: instructions },
-      { role: 'user', content: input }
+      { role: 'user', content: input + (hard ? '\n\nReview the evidence at high reasoning effort. Return only JSON that satisfies the system schema.' : '') }
     ]
   } : {
     systemInstruction: { parts: [{ text: instructions }] },
@@ -83,7 +95,7 @@ async function probe(provider, model, task, { reasoning = 'low', cloudflareSchem
   };
   const start = performance.now();
   const fetchResponse = await fetch(url, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(55000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(hard ? 120000 : 55000),
     headers: { 'content-type': 'application/json', ...(cf ? { authorization: `Bearer ${secret}` } : { 'x-goog-api-key': secret }) },
     body: JSON.stringify(body)
   });
@@ -127,8 +139,9 @@ async function main() {
         continue;
       }
       if (noteOnly && !recorded) continue;
-      const result = await probe(provider, model, task, { reasoning, cloudflareSchema: format !== 'object', noteOnly });
-      console.log(JSON.stringify({ version: noteOnly ? 'educational-note-v1' : ENRICHMENT_VERSION, provider, model, name,
+      const result = await probe(provider, model, task, { reasoning, cloudflareSchema: format !== 'object', noteOnly, hard: format === 'hard' });
+      const version = noteOnly ? 'educational-note-v1' : ENRICHMENT_VERSION;
+      console.log(JSON.stringify({ version: format === 'hard' ? version + '-hard' : version, provider, model, name,
         recordedChoice: recorded?.observation ?? 'skip', ...result }));
       if ([400, 401, 403, 404].includes(result.http)) break;
     } catch (error) {
