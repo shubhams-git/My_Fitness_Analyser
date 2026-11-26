@@ -12,12 +12,17 @@ const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intel
   '20261112120000_gemini_key_rotation.sql', '20261113190000_durable_training_jobs.sql',
   '20261113210000_training_default_gemini.sql', '20261114120000_remove_weight_insight_caps.sql',
   '20261118120000_analysis_model_fallbacks.sql', '20261119120000_training_recovery_consent.sql',
-  '20261127120000_openrouter_analysis.sql', '20261127130000_openrouter_rotate_each_call.sql'];
+  '20261127120000_openrouter_analysis.sql', '20261127130000_openrouter_rotate_each_call.sql',
+  '20261127140000_openrouter_coaching_brief.sql'];
 
 test('Update Analysis rotates directly through configured keys on every explicit refresh', async () => {
   const live = process.env.FITNESS_LIVE_OPENROUTER === '1';
   if (live) assert.ok(process.env.OPENROUTER_API_KEY, 'Configure the live key');
-  const keys = [live ? process.env.OPENROUTER_API_KEY : 'fixture-key', ...Array.from({ length: 9 }, (_, i) => 'fixture-key-' + (i + 2))];
+  const keys = Array.from({ length: 10 }, (_, i) => {
+    const name = 'OPENROUTER_API_KEY' + (i ? '_' + (i + 1) : '');
+    return live ? process.env[name] : 'fixture-key-' + (i + 1);
+  }).filter(Boolean);
+  assert.ok(keys.length >= 3);
   const env = { FITNESS_CLOUD_ENABLED: '1', ...Object.fromEntries(keys.map((key, i) => ['OPENROUTER_API_KEY' + (i ? '_' + (i + 1) : ''), key])) };
   const db = new PGlite();
   const config = { owner, origin: 'https://fitness.example.test' };
@@ -25,6 +30,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
   let requests = 0, quota = false;
   const rpcFields = {
     set_ai_preference: ['allow_analysis', 'disclosure'],
+    read_openrouter_coaching: ['target_key', 'consent_version'],
     claim_openrouter_analysis: ['analysis_kind', 'target_key', 'consent_version'],
     finish_openrouter_analysis: ['analysis_kind', 'target_key', 'consent_version', 'lease_id', 'selection']
   };
@@ -58,8 +64,13 @@ test('Update Analysis rotates directly through configured keys on every explicit
     assert.doesNotMatch(JSON.stringify(request), /garminRecovery|coordinates|2026-\d\d-\d\d/);
     if (quota) return Response.json({ error: { message: 'Rate limited' } }, { status: 429 });
     if (live) return fetch(url, options);
-    return Response.json({ provider: 'Baidu', model: request.model, usage: { cost: 0 }, choices: [{
-      finish_reason: 'stop', message: { content: '{"observation":"recoveryCoverage","action":"inspectCoverage"}' }
+    return Response.json({ provider: 'Baidu', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
+      finish_reason: 'stop', message: { content: JSON.stringify({ verdict: {
+        text: 'Repeat a familiar loop before adding distance.',
+        explanation: 'Your log covers {history.runs} runs. A familiar loop gives you a better comparison of effort against pace.',
+        nextAction: 'Start at a pace where you can speak in full sentences and check your breathing again before the finish.',
+        signalFactId: 'history.runs'
+      } }) }
     }] });
   };
   const route = async (name, { method = 'GET', body, enrich = false } = {}) => {
@@ -81,21 +92,26 @@ test('Update Analysis rotates directly through configured keys on every explicit
     const initial = await route('ai-review', { method: 'POST' });
     assert.ok(initial.review.report.verdict);
     assert.equal(initial.canEnhance, false);
-    await route('ai-consent', { method: 'POST', body: { enabled: true, disclosureVersion: 'openrouter-training-v1' } });
+    await route('ai-consent', { method: 'POST', body: { enabled: true, disclosureVersion: 'openrouter-training-v2' } });
     const updated = await route('ai-review', { method: 'POST' });
     assert.equal(updated.review.fallback, 'recorded');
     assert.equal(updated.canEnhance, true);
     assert.equal(requests, 0);
     const body = { evidenceHash: updated.review.report.evidenceHash };
     const added = await route('ai-review', { method: 'POST', enrich: true, body });
-    assert.equal(added?.enrichment.observation, 'recoveryCoverage');
-    assert.equal((await route('ai-review', { method: 'POST', enrich: true, body })).enrichment.observation, 'recoveryCoverage');
+    assert.ok(added?.report, added?.attempt?.error);
+    assert.equal(added.attempt.httpStatus, 200);
+    assert.ok(added.attempt.inputTokens > 0);
+    assert.ok(added.attempt.outputTokens > 0);
+    assert.deepEqual((await route('ai-review')).review.report, added.report);
+    const second = await route('ai-review', { method: 'POST', enrich: true, body });
+    assert.ok(second?.report, second?.attempt?.error);
     assert.equal(requests, 2);
-    await db.exec("reset role; update openrouter_analysis_cache set choice=null,attempted_at=now()-interval '10 minutes'");
-    await asOwner();
     quota = true;
-    assert.equal(await route('ai-review', { method: 'POST', enrich: true, body }), null);
-    assert.equal((await route('ai-review', { method: 'POST' })).review.report.evidenceHash, body.evidenceHash);
+    const failure = await route('ai-review', { method: 'POST', enrich: true, body });
+    assert.equal(failure.attempt.httpStatus, 429);
+    assert.match(failure.attempt.error, /rate limit/);
+    assert.deepEqual((await route('ai-review')).review.report, second.report);
     assert.equal(requests, 3);
     for (let i = 2; i <= 10; i++) {
       await db.exec("reset role; update openrouter_analysis_cache set attempted_at=now()-interval '10 minutes'");
@@ -105,7 +121,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       } });
       assert.equal(routeKey.slot % keys.length, (i + 1) % keys.length);
     }
-    await db.query("select set_ai_preference(false,'openrouter-training-v1')");
+    await db.query("select set_ai_preference(false,'openrouter-training-v2')");
     const weight = await route('weight-ai', { method: 'POST' });
     assert.equal(weight.report.focus, 'coverage');
     assert.equal(weight.canEnhance, false);
@@ -125,7 +141,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       const root = {
         classList: { add() {} }, isConnected: true,
         set innerHTML(markup) {
-          if (markup.includes('Your coaching brief is up to date.')) refreshed(markup);
+          if (markup.includes('Enable Training sharing in AI settings to get a coaching brief.')) refreshed(markup);
         },
         querySelectorAll: () => [{ dataset: { ai: 'generate' }, addEventListener: (_, callback) => { click = callback; } }]
       };
@@ -137,7 +153,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
         const timer = setTimeout(() => reject(new Error('The Update Analysis button did not render a refreshed report')), 5000);
         timer.unref();
       })]);
-      assert.match(markup, /Your coaching brief is up to date.*?<\/p>/s);
+      assert.match(markup, /Enable Training sharing in AI settings to get a coaching brief.*?<\/p>/s);
       assert.match(markup, /Supporting evidence/);
       assert.equal(requests, 3);
     } finally {

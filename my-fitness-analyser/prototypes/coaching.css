@@ -25,3 +25,17 @@
 .ai-space .ai-settings-link{display:inline-flex;min-height:44px;align-items:center;text-decoration:underline}
 .ai-space .ai-attempts[hidden]{display:none}
 .ai-verdict h3[tabindex]{scroll-margin-top:160px}
+
+/* Two track lanes carry the activity marker while the provider responds. */
+.ai-brewing{margin:14px 0 6px}
+.ai-track{height:12px;position:relative;overflow:hidden;border-block:1px solid var(--color-divider)}
+.ai-track::before,.ai-track::after{position:absolute;content:'';inline-size:24%;block-size:2px;inset-inline-start:0;background:var(--color-accent)}
+.ai-track::before{top:2px}
+.ai-track::after{bottom:2px;inline-size:18%;background:var(--color-heartRate)}
+.ai-space .ai-brewing p{margin:8px 0 0;font-size:.8rem}
+.ai-request .ai-proof dd{white-space:normal;text-align:right;overflow-wrap:anywhere;min-width:0}
+@media(prefers-reduced-motion:no-preference){
+ .ai-track::before,.ai-track::after{animation:ai-track-lap 2s linear infinite}
+ .ai-track::after{animation-delay:-.2s}
+}
+@keyframes ai-track-lap{from{transform:translateX(-105%)}to{transform:translateX(560%)}}

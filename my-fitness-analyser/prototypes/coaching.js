@@ -1,6 +1,6 @@
 import { insightText,reportHasSupportedLimits } from './insight-format.js';
 import { privateJson } from './session.js';
-import { OPENROUTER_DISCLOSURE, requestAnalysisEnrichment } from './analysis-consent.js';
+import { OPENROUTER_DISCLOSURE } from './analysis-consent.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function formatFact(f){const v=f?.value;if(!Number.isFinite(v))return 'Unavailable';if(f.unit==='zone')return 'Zone '+Math.round(v);if(f.unit==='%')return new Intl.NumberFormat('en-AU',{maximumFractionDigits:1}).format(v)+'%';if(f.unit==='s/km'){const n=Math.round(Math.abs(v));return (v<0?'−':'')+Math.floor(n/60)+':'+String(n%60).padStart(2,'0')+' /km';}if(f.unit==='m')return new Intl.NumberFormat('en-AU',{maximumFractionDigits:2}).format(v/1000)+' km';if(f.unit==='s'){const n=Math.round(v);return Math.floor(n/60)+':'+String(n%60).padStart(2,'0');}return new Intl.NumberFormat('en-AU',{maximumFractionDigits:1}).format(v)+(f.unit==='count'?'':f.unit==='bpm'?' bpm':f.unit==='spm'?' spm':f.unit==='/10'?' /10':' '+f.unit);}
 const chartLabels={pace:'Pace comparison',distance:'Distance comparison',heart_rate:'Heart-rate comparison'};
@@ -38,7 +38,7 @@ export function coachingContent(review){
   </div>
   ${worthKnowing?`<div class="ai-knowledge"><h4>Worth knowing</h4><p>${esc(worthKnowing)}</p></div>`:''}
   ${proof(verdict.factIds,verdict.text)}
-  ${findings.length?`<details class="ai-analysis ai-evidence">
+  ${findings.length?`<details class="ai-analysis ai-evidence"${review.model?' open':''}>
    <summary>Training findings</summary>
    ${findings.map(f=>`<article><h4>${prose(f.headline)}</h4>
     <p>${prose(f.explanation)}</p><p class="ai-action-line">${prose(f.nextAction)}</p>
@@ -50,28 +50,55 @@ export function coachingContent(review){
 }
 
 
+const trackCalls = ['Lacing up the run log…', 'Checking the splits against your recent runs…',
+ 'Following the effort through the finish…', 'Looking for the cue that matters next…'];
+const tokenCount = value => Number.isSafeInteger(value) ? value.toLocaleString('en-AU') : 'Unavailable';
+
+function attemptDetails(attempt){
+ if(!attempt?.model)return '';
+ const rows=[
+  ['Model',attempt.model],
+  ['Provider time',Number.isFinite(attempt.elapsedMs)?(attempt.elapsedMs/1000).toFixed(1)+' s':'Unavailable'],
+  ['Input tokens',tokenCount(attempt.inputTokens)],
+  ['Output tokens',tokenCount(attempt.outputTokens)],
+  ...(Number.isSafeInteger(attempt.reasoningTokens)?[['Of which reasoning',tokenCount(attempt.reasoningTokens)]]:[]),
+  ...(attempt.httpStatus?[['HTTP status',attempt.httpStatus]]:[])
+ ];
+ return `<details class="ai-evidence ai-request"><summary>API request details</summary><dl class="ai-proof">
+  ${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></details>`;
+}
+
 export async function mountCoaching(root,{settings=false,signal}={}){
  root.classList.add('ai-space');root.id=settings?'ai-settings':'coaching';
  const heading=settings?'h3':'h2',title=settings?'Training analysis':'Your coaching brief';
  root.innerHTML='<'+heading+'>'+title+'</'+heading+'><p role="status">Reading your training…</p>';
  const url='/api/private?route=ai-review';
- let state,busy=false,message='',request=0;
+ let state,busy=false,message='',request=0,lapTimer,lap=0;
  const active=token=>token===request&&!signal?.aborted&&root.isConnected;
  function render(){
   if(!state||signal?.aborted||!root.isConnected)return;
   const {review,consent}=state,enabled=consent?.enabled===true;
-  root.innerHTML=`<div class="ai-header"><${heading}>${title}</${heading}><span class="ai-status">${settings?(enabled?'Sharing on':'Sharing off'):'Run record'}</span></div>
+  root.innerHTML=`<div class="ai-header"><${heading}>${title}</${heading}><span class="ai-status">${settings?(enabled?'Sharing on':'Sharing off'):review?.model?'OpenRouter coach':'Run record'}</span></div>
   ${settings?`<details class="ai-sharing" open><summary>What is shared with OpenRouter?</summary>
-    <p>Optional finding selection shares selected summaries from your Garmin runs, weekly distance and recovery coverage with OpenRouter and its model provider. Names, GPS routes and notes stay private.</p>
+    <p>Training coaching shares summaries of recent runs and splits, structured check-ins, training volume, workout summaries, active goals and zones, and available recovery measurements with OpenRouter and its model provider. Names, GPS routes and notes stay private.</p>
     <p>Turning sharing off stops future requests. Your coaching brief is still available.</p></details>
     <button class="secondary-button" data-ai="sharing" type="button">${enabled?'Turn AI sharing off':'Allow OpenRouter sharing'}</button>`:coachingContent(review)+`<div class="ai-actions"><button class="primary-button" data-ai="generate" type="button">${busy?'Updating analysis…':'Update analysis'}</button><a class="text-button" href="/account#ai-settings">AI settings</a></div>`}
-  <p class="ai-message" role="status">${esc(message)}</p>`;
+  <p class="ai-message" role="status">${esc(message)}</p>
+  ${busy&&!settings?`<div class="ai-brewing"><div class="ai-track" role="progressbar" aria-label="Preparing coaching analysis"></div>
+   <p data-ai-lap>${trackCalls[lap]}</p></div>`:''}
+  ${!settings&&!busy?attemptDetails(review?.attempt):''}`;
   root.querySelectorAll('[data-ai]').forEach(button=>{button.disabled=busy;button.addEventListener('click',()=>void act(button.dataset.ai));});
  }
  async function load(){const token=++request,next=await privateJson(url+(settings?'&view=settings':''));if(active(token)){state=next;render();}}
  async function act(action){
   if(busy)return;
-  const token=++request;busy=true;message='';render();
+  const token=++request;busy=true;message='';lap=0;render();
+  if(action==='generate')lapTimer=setInterval(()=>{
+   if(!active(token)||lap>=trackCalls.length-1)return;
+   lap++;
+   const label=root.querySelector('[data-ai-lap]');
+   if(label)label.textContent=trackCalls[lap];
+  },3800);
   try{
    if(action==='sharing'){
     const consent=await privateJson('/api/private?route=ai-consent',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -80,14 +107,27 @@ export async function mountCoaching(root,{settings=false,signal}={}){
    }else{
     const next=await privateJson(url,{method:'POST'});
     if(!active(token))return;
-    state=next;message='Your coaching brief is up to date.';
-    void requestAnalysisEnrichment(privateJson,url,next.review,next.canEnhance).then(addition=>{
-     if(addition&&active(token)){state={...state,review:{...state.review,...addition}};render();}
-    });
+    state=next;
+    if(!next.canEnhance){
+     message=next.blocked||'Your coaching brief is up to date.';
+     return;
+    }
+    render();
+    const addition=await privateJson(url+'&enrich=1',{method:'POST',signal,headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({evidenceHash:next.review.report.evidenceHash})});
+    if(!active(token))return;
+    if(addition?.report&&addition.evidenceHash===next.review.report.evidenceHash){
+     state={...state,review:{...state.review,...addition}};
+     message='Coaching brief ready.';
+    }else{
+     state={...state,review:{...state.review,attempt:addition?.attempt}};
+     message=addition?.attempt?.error||'The coaching response was unavailable. Update analysis to try again.';
+    }
    }
   }catch(error){if(active(token))message=error.message;}
-  finally{busy=false;render();}
+  finally{clearInterval(lapTimer);busy=false;render();}
  }
+ signal?.addEventListener('abort',()=>clearInterval(lapTimer),{once:true});
  addEventListener('storage',event=>{if(event.key==='mfa-ai-preference-changed')void load().catch(()=>{});},{signal});
  try{await load();}catch(error){if(!signal?.aborted&&root.isConnected)root.innerHTML='<'+heading+'>'+title+'</'+heading+'><p role="status">'+esc(error.message)+'</p>';}
 }

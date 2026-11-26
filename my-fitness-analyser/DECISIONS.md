@@ -1,5 +1,10 @@
 # Decision register
 
+D57 - OpenRouter Training coaching brief, 27 November 2026. Use a compact
+coaching evidence view and the existing report validator to produce a
+next-run decision alongside recorded findings. Show provider usage and
+likely failure causes. Require updated Training sharing consent.
+
 D56 — Rotate OpenRouter keys on every explicit refresh, 27 November 2026.
 An Update Analysis click represents a new provider attempt even when evidence
 is unchanged. Do not return the prior shortlist selection or suppress a fresh

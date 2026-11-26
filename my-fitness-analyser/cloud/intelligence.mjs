@@ -40,7 +40,7 @@ export function coachingRequest(pack,model,thinking='high',maxOutput=16384){
   generation_config:generationConfig(model,thinking,maxOutput)
  };
 }
-export function coachingGenerationRequest(pack,{includeNote=true}={}){
+export function coachingGenerationSpec(pack,{includeNote=true}={}){
  const schema=providerSchema(coachingSchema(pack,{includeNote}));
  for(const name of ['schemaVersion','evidenceHash','charts'])delete schema.properties[name];
  schema.required=Object.keys(schema.properties);
@@ -57,10 +57,14 @@ export function coachingGenerationRequest(pack,{includeNote=true}={}){
   .replace('Use the exact schemaVersion and evidenceHash.','')+
   '\nReturn the required fields only. Each claim uses signalFactId for its main supporting fact. The app assembles citations from signalFactId and the exact {fact.id} placeholders in the prose. Cite at most six facts per claim. Put no numbers or zone labels outside placeholders.'+(includeNote?'\n\nFor a faster or slower headline, signalFactId must be the signed paceChange or splitChange fact for that comparison. Use paceDifference only as the magnitude in prose. If no signed comparison exists, use a non-comparative headline. Never append a unit after a placeholder.\n\n'+COACH_KNOWLEDGE:'');
  const recoveryRules=pack.content.recovery?'\n\nUse Garmin sleep and recovery only as potentially imperfect wearable estimates. Check days of coverage, freshness and missing fields before interpreting patterns. Today may be incomplete. Compare with the runner’s own recorded history and training context. Do not assume missing days are zero, infer illness or a medical condition, claim causation, prescribe treatment, or turn estimates into a readiness verdict. Label a recovery finding interpretation and cite its actual wearable facts.':'';
- return structuredGeminiRequest({instruction:systemInstruction+recoveryRules,input:pack.recentWorthKnowing?.length?{...pack.content,recentWorthKnowing:pack.recentWorthKnowing}:pack.content,schema});
+ return {instruction:systemInstruction+recoveryRules,input:pack.recentWorthKnowing?.length?{...pack.content,recentWorthKnowing:pack.recentWorthKnowing}:pack.content,schema};
 }
 
-function assembleGeneratedReport(result,pack){
+export function coachingGenerationRequest(pack, options){
+ return structuredGeminiRequest(coachingGenerationSpec(pack, options));
+}
+
+export function assembleGeneratedReport(result,pack){
  const facts=new Map(pack.content.facts.map(fact=>[fact.id,fact]));
  function claim(value){
   const {signalFactId,...prose}=value;

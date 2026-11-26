@@ -1,4 +1,4 @@
-export const OPENROUTER_DISCLOSURE = { training: 'openrouter-training-v1', weight: 'openrouter-weight-v1' };
+export const OPENROUTER_DISCLOSURE = { training: 'openrouter-training-v2', weight: 'openrouter-weight-v1' };
 
 export async function requestAnalysisEnrichment(request, url, review, enabled) {
   const evidenceHash = review?.report?.evidenceHash;

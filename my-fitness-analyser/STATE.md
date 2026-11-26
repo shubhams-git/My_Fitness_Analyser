@@ -1,22 +1,18 @@
 # Current state
 
 Updated: 27 November 2026 (Australia/Sydney)
-Completed local increment: OpenRouter key rotation on every explicit refresh
+Local increment: evidence-led OpenRouter coaching for Training
 
-The private Training and Weight routes return a freshly computed report
-before optional inference. Every explicit Update Analysis request now makes a
-new OpenRouter selection attempt and advances the database key sequence, even
-when evidence is unchanged. The verified, zero-priced ERNIE endpoint rotates
-directly across all configured keys without account metadata checks. Provider errors
-preserve the recorded result. New OpenRouter sharing is separate for Training
-and Weight. The legacy hosted Gemini worker is retired in this code; the new
-rotation migration has not been applied to production.
+Training asks OpenRouter for a coaching decision from a bounded evidence
+view and validates it before display. The last successful brief stays
+available for matching evidence after a failed refresh. The panel shows
+provider usage, failure causes and indeterminate track progress.
 
-The local Update Analysis scenario verified fresh provider calls and key
-rotation across repeated clicks, simulated quota failure, and the ten-slot
-database sequence with synthetic fixtures. Next action is to apply both
-OpenRouter migrations during release.
-See [Training and Weight report provider trial](docs/REPORT_PROVIDER_TRIAL.md).
+A live synthetic request returned a validated brief with usage. The next
+request received HTTP 429. The local integration check passed for provider
+success, saved report reuse and failure handling. Next action is to release
+the Training migration and application together. Members will need to approve
+the updated Training sharing notice.
 
 ## Implemented
 
