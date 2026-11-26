@@ -1,5 +1,10 @@
 # Decision register
 
+D58 - Generate Training coaching with the verified NVIDIA free route, 27 November 2026.
+Use Nemotron 3.5 Super VL for Training after a validated response from the
+owner's stored runs. Allow 150 seconds and distinguish daily OpenRouter limits
+from upstream provider limits. Journal keeps its shorter selection request.
+
 D57 - OpenRouter Training coaching brief, 27 November 2026. Use a compact
 coaching evidence view and the existing report validator to produce a
 next-run decision alongside recorded findings. Show provider usage and

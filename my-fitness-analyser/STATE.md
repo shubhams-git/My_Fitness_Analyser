@@ -8,11 +8,16 @@ view and validates it before display. The last successful brief stays
 available for matching evidence after a failed refresh. The panel shows
 provider usage, failure causes and indeterminate track progress.
 
-A live synthetic request returned a validated brief with usage. The next
-request received HTTP 429. The local integration check passed for provider
-success, saved report reuse and failure handling. Next action is to release
-the Training migration and application together. Members will need to approve
-the updated Training sharing notice.
+A read-only comparison used the owner's existing Supabase running library.
+NVIDIA Nemotron 3.5 Super VL returned validated, zero-cost coaching in 89 s
+and 32 s. The second run rendered the live verdict and request details in
+Chromium at phone width.
+ERNIE hit an OpenRouter daily limit, while Ling, Particle and both Gemma
+variants were limited upstream. Training now uses the verified NVIDIA route
+with a 150 s window and distinguishes daily limits from provider throttling.
+
+Next action: release the Training migration and application together. Members
+will need to approve the updated Training sharing notice.
 
 ## Implemented
 

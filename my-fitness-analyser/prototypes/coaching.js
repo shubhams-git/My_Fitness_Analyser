@@ -58,6 +58,7 @@ function attemptDetails(attempt){
  if(!attempt?.model)return '';
  const rows=[
   ['Model',attempt.model],
+  ...(attempt.provider?[['Provider',attempt.provider]]:[]),
   ['Provider time',Number.isFinite(attempt.elapsedMs)?(attempt.elapsedMs/1000).toFixed(1)+' s':'Unavailable'],
   ['Input tokens',tokenCount(attempt.inputTokens)],
   ['Output tokens',tokenCount(attempt.outputTokens)],
@@ -73,7 +74,7 @@ export async function mountCoaching(root,{settings=false,signal}={}){
  const heading=settings?'h3':'h2',title=settings?'Training analysis':'Your coaching brief';
  root.innerHTML='<'+heading+'>'+title+'</'+heading+'><p role="status">Reading your training…</p>';
  const url='/api/private?route=ai-review';
- let state,busy=false,message='',request=0,lapTimer,lap=0;
+ let state,busy=false,message='',request=0,lapTimer,lap=0,started=0;
  const active=token=>token===request&&!signal?.aborted&&root.isConnected;
  function render(){
   if(!state||signal?.aborted||!root.isConnected)return;
@@ -85,20 +86,24 @@ export async function mountCoaching(root,{settings=false,signal}={}){
     <button class="secondary-button" data-ai="sharing" type="button">${enabled?'Turn AI sharing off':'Allow OpenRouter sharing'}</button>`:coachingContent(review)+`<div class="ai-actions"><button class="primary-button" data-ai="generate" type="button">${busy?'Updating analysis…':'Update analysis'}</button><a class="text-button" href="/account#ai-settings">AI settings</a></div>`}
   <p class="ai-message" role="status">${esc(message)}</p>
   ${busy&&!settings?`<div class="ai-brewing"><div class="ai-track" role="progressbar" aria-label="Preparing coaching analysis"></div>
-   <p data-ai-lap>${trackCalls[lap]}</p></div>`:''}
+   <p data-ai-lap>${trackCalls[lap]}</p><span class="ai-elapsed" data-ai-elapsed aria-hidden="true">0 s</span></div>`:''}
   ${!settings&&!busy?attemptDetails(review?.attempt):''}`;
   root.querySelectorAll('[data-ai]').forEach(button=>{button.disabled=busy;button.addEventListener('click',()=>void act(button.dataset.ai));});
  }
  async function load(){const token=++request,next=await privateJson(url+(settings?'&view=settings':''));if(active(token)){state=next;render();}}
  async function act(action){
   if(busy)return;
-  const token=++request;busy=true;message='';lap=0;render();
+  const token=++request;busy=true;message='';lap=0;started=performance.now();render();
   if(action==='generate')lapTimer=setInterval(()=>{
-   if(!active(token)||lap>=trackCalls.length-1)return;
-   lap++;
+   if(!active(token))return;
+   const seconds=Math.floor((performance.now()-started)/1000);
+   const nextLap=Math.min(Math.floor(seconds/8),trackCalls.length-1);
    const label=root.querySelector('[data-ai-lap]');
-   if(label)label.textContent=trackCalls[lap];
-  },3800);
+   if(label&&nextLap!==lap)label.textContent=trackCalls[nextLap];
+   lap=nextLap;
+   const elapsed=root.querySelector('[data-ai-elapsed]');
+   if(elapsed)elapsed.textContent=seconds+' s';
+  },1000);
   try{
    if(action==='sharing'){
     const consent=await privateJson('/api/private?route=ai-consent',{method:'POST',headers:{'Content-Type':'application/json'},

@@ -54,17 +54,17 @@ test('Update Analysis rotates directly through configured keys on every explicit
   const analysisFetcher = async (url, options) => {
     assert.ok(!url.endsWith('/key'), 'configured keys are sent directly without account metadata checks');
     if (url.endsWith('/endpoints')) return live ? fetch(url, options) : Response.json({ data: { endpoints: [{
-      tag: 'baidu', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning']
+      tag: 'nvidia', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning']
     }] } });
     const slot = requests++;
     assert.equal(options.headers.authorization, 'Bearer ' + keys[slot]);
     const request = JSON.parse(options.body);
-    assert.equal(request.model, 'baidu/ernie-5.5-flash-preview:free');
+    assert.equal(request.model, 'nvidia/nemotron-3.5-super-vl:free');
     assert.deepEqual(request.provider.max_price, { prompt: 0, completion: 0, request: 0 });
     assert.doesNotMatch(JSON.stringify(request), /garminRecovery|coordinates|2026-\d\d-\d\d/);
-    if (quota) return Response.json({ error: { message: 'Rate limited' } }, { status: 429 });
+    if (quota) return Response.json({ error: { message: 'Daily free quota reached' } }, { status: 429 });
     if (live) return fetch(url, options);
-    return Response.json({ provider: 'Baidu', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
+    return Response.json({ provider: 'Nvidia', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
       finish_reason: 'stop', message: { content: JSON.stringify({ verdict: {
         text: 'Repeat a familiar loop before adding distance.',
         explanation: 'Your log covers {history.runs} runs. A familiar loop gives you a better comparison of effort against pace.',
@@ -110,7 +110,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     quota = true;
     const failure = await route('ai-review', { method: 'POST', enrich: true, body });
     assert.equal(failure.attempt.httpStatus, 429);
-    assert.match(failure.attempt.error, /rate limit/);
+    assert.match(failure.attempt.error, /daily free request limit/);
     assert.deepEqual((await route('ai-review')).review.report, second.report);
     assert.equal(requests, 3);
     for (let i = 2; i <= 10; i++) {

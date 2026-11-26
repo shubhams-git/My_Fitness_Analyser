@@ -39,3 +39,7 @@
  .ai-track::after{animation-delay:-.2s}
 }
 @keyframes ai-track-lap{from{transform:translateX(-105%)}to{transform:translateX(560%)}}
+
+.ai-brewing{display:grid;grid-template-columns:1fr auto;align-items:baseline;column-gap:12px}
+.ai-track{grid-column:1/-1}
+.ai-elapsed{color:var(--color-muted);font-size:.75rem;font-variant-numeric:tabular-nums}
