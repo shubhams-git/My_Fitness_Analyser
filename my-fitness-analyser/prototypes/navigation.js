@@ -255,6 +255,7 @@ async function show(url,{key,restore,focus=false,force=false}={}){
       void show(new URL(location.href),{key,restore,focus});
       return;
     }
+    current.failed=true;
     const failed=outlet.contains(pending)?pending:preview(route.view);
     failed.querySelector('.route-preview-grid').hidden=true;
     retry(failed.querySelector('.route-connect'),error.status===404?error.message:'Couldn’t load '+pages[route.view].title.toLowerCase()+'.',()=>{
@@ -270,7 +271,7 @@ function rememberVisit(href){
 }
 function open(url,{reload=false,href}={}){
   if(location.href===url.href){
-    if(reload)void show(url,{key:active.key,focus:true,force:true});
+    if(reload||active?.failed)void show(url,{key:active?.key??0,focus:true,force:true});
     return;
   }
   rememberVisit(href);

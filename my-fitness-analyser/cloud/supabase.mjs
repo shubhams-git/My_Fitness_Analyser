@@ -20,10 +20,31 @@ export function cloudConfig(env=process.env){
 }
 
 export class SupabaseApi {
-  constructor(config,token,{fetcher=fetch}={}){this.config=config;this.token=token;this.fetcher=fetcher;}
+  constructor(config,token,{fetcher=fetch,retryReads=false}={}){
+    this.config=config;
+    this.token=token;
+    this.fetcher=fetcher;
+    this.retryReads=retryReads;
+  }
   async request(path,{method='GET',body,headers={}}={}){
-    let response;try{response=await this.fetcher(this.config.url+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{apikey:this.config.key,...(this.token?{Authorization:`Bearer ${this.token}`}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{}),...headers},...(body!==undefined?{body:typeof body==='string'||body instanceof Uint8Array?body:JSON.stringify(body)}:{})});}catch{throw new CloudError(503,'The private data service could not be reached.');}
-    return response;
+    const options={method,redirect:'error',headers:{
+      apikey:this.config.key,...(this.token?{Authorization:`Bearer ${this.token}`}:{}),
+      ...(body!==undefined?{'Content-Type':'application/json'}:{}),...headers
+    },...(body!==undefined?{body:typeof body==='string'||body instanceof Uint8Array?body:JSON.stringify(body)}:{})};
+    const send=timeout=>this.fetcher(this.config.url+path,{...options,signal:AbortSignal.timeout(timeout)});
+    const retry=this.retryReads&&method==='GET';
+    try{
+      if(retry){
+        let first;
+        try{first=await send(8000);}catch{ /* Retry one transient connection failure. */ }
+        if(first&&![502,503,504].includes(first.status))return first;
+        await first?.body?.cancel().catch(()=>{});
+        await new Promise(resolve=>setTimeout(resolve,250));
+      }
+      return await send(retry?14000:30000);
+    }catch{
+      throw new CloudError(503,'The private data service could not be reached.');
+    }
   }
   async json(path,options){const response=await this.request(path,options);if(!response.ok)throw new CloudError(response.status===401?401:503,'The private data request could not complete.');return response.status===204?null:response.json();}
 }

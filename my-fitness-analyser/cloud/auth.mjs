@@ -105,8 +105,8 @@ export async function finishAuth(request,response,config,{fetcher=fetch}={}){
     return '/sign-in?auth=complete';
   }catch(error){return error.status===403?'/sign-in?auth=invite':'/sign-in?auth=retry';}
 }
-export async function authorize(request,response,config,{fetcher=fetch}={}){
-  const stored=cookies(request),api=new SupabaseApi(config,stored[accessName],{fetcher});
+export async function authorize(request,response,config,{fetcher=fetch,retryReads=false}={}){
+  const stored=cookies(request),api=new SupabaseApi(config,stored[accessName],{fetcher,retryReads});
   if(stored[accessName]&&await ownerSession(api))return api;
   if(stored[refreshName]){
     const result=await api.request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:stored[refreshName]}});

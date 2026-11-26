@@ -44,7 +44,7 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     }
     if(route==='login'&&request.method==='POST'){await signIn(request,response,config,JSON.parse((await readBody(request,16384)).toString()));send(200,{signedIn:true});return;}
     if(route==='logout'&&request.method==='POST'){await signOut(request,response,config);send(200,{signedOut:true});return;}
-    const api=await auth(request,response,config),library=libraryFactory(api);
+    const api=await auth(request,response,config,{ retryReads: route==='training' }),library=libraryFactory(api);
     authTime=Math.round(performance.now()-started);
     if(request.method==='POST')requireOrigin(request,config);
     const credentials=config.memberAccounts?new GarminCredentials(api,env.GARMIN_CREDENTIAL_ENCRYPTION_KEY):null;

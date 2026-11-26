@@ -1,7 +1,7 @@
 # Current state
 
 Updated: 27 November 2026 (Australia/Sydney)
-Local increment: evidence-led OpenRouter coaching for Training
+Production increment: Training read recovery and evidence-led coaching
 
 Training asks OpenRouter for a coaching decision from a bounded evidence
 view and validates it before display. The last successful brief stays
@@ -17,6 +17,10 @@ rejection advances to the next key for the same model. Attempts have up to
 Use the OpenRouter model review commands to identify and benchmark current
 free routes. Members must approve the new Training sharing notice before
 requesting coaching.
+
+Training now retries one transient private data read in the background.
+Tapping the active Training tab retries a failed navigation. Production logs
+showed intermittent Training API 503 responses during the reported incident.
 
 ## Implemented
 
