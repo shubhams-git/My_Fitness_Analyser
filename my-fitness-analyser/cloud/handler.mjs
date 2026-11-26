@@ -45,7 +45,9 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     }
     if(route==='login'&&request.method==='POST'){await signIn(request,response,config,JSON.parse((await readBody(request,16384)).toString()));send(200,{signedIn:true});return;}
     if(route==='logout'&&request.method==='POST'){await signOut(request,response,config);send(200,{signedOut:true});return;}
-    const api=await auth(request,response,config,{ retryReads: route==='training' }),library=libraryFactory(api);
+    const trainingParams=route==='training'&&request.method==='GET'?new URL(request.url||'/api/training','http://localhost').searchParams:null;
+    const lightTraining=['today','sessions'].includes(trainingParams?.get('view'));
+    const api=await auth(request,response,config,{retryReads:route==='training',trainingSnapshot:lightTraining}),library=libraryFactory(api);
     authTime=Math.round(performance.now()-started);
     if(request.method==='POST')requireOrigin(request,config);
     const credentials=config.memberAccounts?new GarminCredentials(api,env.GARMIN_CREDENTIAL_ENCRYPTION_KEY):null;
@@ -53,8 +55,6 @@ export async function privateHandler(request,response,route,{configReader=cloudC
       const body=JSON.parse((await readBody(request,8192)).toString());
       await credentials.save(body?.key);send(200,{configured:true});return;
     }
-    const trainingParams=route==='training'&&request.method==='GET'?new URL(request.url,'http://localhost').searchParams:null;
-    const lightTraining=['today','sessions'].includes(trainingParams?.get('view'));
     const garminConfigured=credentials&&!lightTraining&&['profile','data','training','journal'].includes(route)
       ?await credentials.configured():false;
     if(credentials&&!lightTraining&&!garminConfigured&&['data','training','journal'].includes(route))
@@ -110,7 +110,7 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     if(route==='mass-preview'&&request.method==='POST'){send(200,await new CloudJournal(api).preview(await readBody(request)));return;}
     if(route==='mass-commit'&&request.method==='POST'){send(200,await new CloudJournal(api).commit(await readBody(request),{head:Number(request.headers['x-journal-revision']),hash:request.headers['x-import-hash'],confirmSameDay:request.headers['x-confirm-same-day']==='1'}));return;}
     if(lightTraining){
-      const snapshot=await api.json('/rest/v1/rpc/training_light_snapshot');
+      const snapshot=api.trainingSnapshot??await api.json('/rest/v1/rpc/training_light_snapshot');
       if(!snapshot)throw new CloudError(403,'Use the verified email address on your invitation.');
       if(credentials&&!snapshot.garminConfigured)throw new CloudError(428,'Connect Garmin in Account to finish setting up your record.');
 

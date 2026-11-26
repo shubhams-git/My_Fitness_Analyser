@@ -54,3 +54,26 @@ test('PostgreSQL migration enforces owner isolation, private storage, version ch
     await db.exec('reset role;set role anon;');await assert.rejects(db.query('select * from fitness_libraries'));
   }finally{await db.close();}
 });
+
+test('Training overlaps membership-checked data loading with account verification',async()=>{
+  const paths=[];
+  let finishSnapshot;
+  const held=new Promise(resolve=>{finishSnapshot=resolve;});
+  const request={headers:{cookie:'fitness_access=fixture-session'}};
+  const options={trainingSnapshot:true,fetcher:async(url,{headers})=>{
+    assert.equal(headers.Authorization,'Bearer fixture-session');
+    const path=new URL(url).pathname;
+    paths.push(path);
+    return path.endsWith('/user')?Response.json({id:owner}):held;
+  }};
+  const pending=authorize(request,response(),config,options);
+  assert.deepEqual(paths.sort(),['/auth/v1/user','/rest/v1/rpc/training_light_snapshot']);
+  finishSnapshot(Response.json({legacy:{activities:{}}}));
+  const api=await pending;
+  assert.equal(api.config.owner,owner);
+  assert.deepEqual(api.trainingSnapshot,{legacy:{activities:{}}});
+  await assert.rejects(authorize(request,response(),config,{trainingSnapshot:true,fetcher:async url=>
+    Response.json(url.endsWith('/user')?{id:other}:null)}),{status:403});
+  await assert.rejects(authorize(request,response(),config,{trainingSnapshot:true,fetcher:async url=>
+    url.endsWith('/user')?new Response(null,{status:401}):Response.json({legacy:{activities:{}}})}),{status:401});
+});

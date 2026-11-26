@@ -16,13 +16,24 @@ export async function authOptions(config){
   const settings=await new SupabaseApi(config).json('/auth/v1/settings');
   return {memberAccounts:true,providers:Object.fromEntries([...providers].map(provider=>[provider,settings.external?.[provider]===true]))};
 }
-async function ownerSession(api,{claimInvite=false}={}){
+async function ownerSession(api,{claimInvite=false,trainingSnapshot=false}={}){
+  // The snapshot checks membership using auth.uid() on the same access token.
+  // Let that read overlap account verification. Release its data only after both pass.
+  const pending=trainingSnapshot?api.json('/rest/v1/rpc/training_light_snapshot')
+    .then(value=>({value}),error=>({error})):null;
   const response=await api.request('/auth/v1/user');if(response.status===401||response.status===403)return false;if(!response.ok)throw new CloudError(503,'Sign-in could not be verified.');
   const user=await response.json();if(!/^[0-9a-f-]{36}$/i.test(user.id||''))throw new CloudError(401,'Sign-in could not be verified.');
-  const members=await api.json(`/rest/v1/fitness_owners?owner_id=eq.${user.id}&select=owner_id`);
-  if(!Array.isArray(members)||!members.some(row=>row.owner_id===user.id)){
-    if(!claimInvite||!api.config.memberAccounts||await api.json('/rest/v1/rpc/claim_fitness_member_invite',{method:'POST',body:{}})!==true)
-      throw new CloudError(403,'Use the verified email address on your invitation.');
+  if(pending){
+    const {value,error}=await pending;
+    if(error)throw error;
+    if(!value)throw new CloudError(403,'Use the verified email address on your invitation.');
+    api.trainingSnapshot=value;
+  }else{
+    const members=await api.json(`/rest/v1/fitness_owners?owner_id=eq.${user.id}&select=owner_id`);
+    if(!Array.isArray(members)||!members.some(row=>row.owner_id===user.id)){
+      if(!claimInvite||!api.config.memberAccounts||await api.json('/rest/v1/rpc/claim_fitness_member_invite',{method:'POST',body:{}})!==true)
+        throw new CloudError(403,'Use the verified email address on your invitation.');
+    }
   }
   // Bind this request to the verified member, never a body/query owner ID.
   const metadata=user.user_metadata||{};
@@ -105,12 +116,12 @@ export async function finishAuth(request,response,config,{fetcher=fetch}={}){
     return '/sign-in?auth=complete';
   }catch(error){return error.status===403?'/sign-in?auth=invite':'/sign-in?auth=retry';}
 }
-export async function authorize(request,response,config,{fetcher=fetch,retryReads=false}={}){
+export async function authorize(request,response,config,{fetcher=fetch,retryReads=false,trainingSnapshot=false}={}){
   const stored=cookies(request),api=new SupabaseApi(config,stored[accessName],{fetcher,retryReads});
-  if(stored[accessName]&&await ownerSession(api))return api;
+  if(stored[accessName]&&await ownerSession(api,{trainingSnapshot}))return api;
   if(stored[refreshName]){
     const result=await api.request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:stored[refreshName]}});
-    if(result.ok){const session=await result.json();api.token=session.access_token;if(session.access_token&&session.refresh_token&&await ownerSession(api)){setSession(response,session);return api;}}
+    if(result.ok){const session=await result.json();api.token=session.access_token;if(session.access_token&&session.refresh_token&&await ownerSession(api,{trainingSnapshot})){setSession(response,session);return api;}}
     else if(result.status>=500||result.status===429)throw new CloudError(503,'Session renewal is temporarily unavailable. Please retry.');
   }
   setSession(response,{});throw new CloudError(401,'Sign in to open your training library.');
