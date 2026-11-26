@@ -1,5 +1,13 @@
 # Decision register
 
+D56 — Rotate OpenRouter keys on every explicit refresh, 27 November 2026.
+An Update Analysis click represents a new provider attempt even when evidence
+is unchanged. Do not return the prior shortlist selection or suppress a fresh
+attempt through the per-evidence cooldown. Keep the atomic database sequence
+as the cross-instance round robin across all configured keys. Send each key
+directly without requesting account metadata or filtering by account identity. See
+`20261127130000_openrouter_rotate_each_call.sql`.
+
 D55 — Recorded reports with optional OpenRouter selection, 27 November 2026.
 Return Training and Weight reports before inference. Use the tested ERNIE
 free route only to select from verified observations after a new sharing

@@ -201,29 +201,21 @@ facts and returns identifiers. The app validates these and renders its own
 copy. Timeout, rate limit, expired route, invalid output and missing or
 unconfigured credentials leave the recorded report available.
 
-Apply `20261127120000_openrouter_analysis.sql` before the application release.
+Apply `20261127120000_openrouter_analysis.sql` and
+`20261127130000_openrouter_rotate_each_call.sql` before the application release.
 Set `OPENROUTER_API_KEY` in the server environment and optionally add
-`OPENROUTER_API_KEY_2` through `OPENROUTER_API_KEY_10` from the same account.
-The database assigns keys round-robin across instances for new requests.
-Cached responses use zero requests. A failed request does not retry through
-another key. All keys use the same account quota. Members opt in to the new
-provider separately for Training and Weight.
+`OPENROUTER_API_KEY_2` through `OPENROUTER_API_KEY_10` as needed. The database
+assigns each explicit refresh to the next configured key across instances.
+The app sends configured keys directly and does not request account metadata
+or filter keys by account identity. A failed provider request leaves the
+recorded result available; the next explicit refresh advances to the next key.
+Members opt in to the provider separately for Training and Weight.
 
-Before release, verify each proposed production credential through
-OpenRouter's key metadata. The app anchors the pool to the account behind
-the primary key and excludes keys from a different account. If that account
-has no free requests left, the app serves the recorded result without a
-completion request. Since the supplied test credentials were shared in
-chat, use freshly issued same-account credentials for deployment.
-
-Credential preflight verified six distinct test keys. OpenRouter reported
-six different creator/workspace identities. One synthetic analysis request
-per key produced three validated zero-cost selections and three HTTP 429
-responses from the provider. The primary account retained four free requests.
-Vercel production is reachable through the CLI and still uses its existing
-Gemini configuration. Release order is database migration, replacement
-credentials in Vercel, deploy, then verify Update Analysis and the recorded
-fallback through the hosted app.
+Six configured test keys were exercised with synthetic requests. Vercel
+production is reachable through the CLI and still uses its existing Gemini
+configuration. Release order is database migrations, OpenRouter key
+configuration in Vercel, deploy, then verify Update Analysis through the
+hosted app.
 
 ```powershell
 node --test tests/openrouter-update.test.mjs

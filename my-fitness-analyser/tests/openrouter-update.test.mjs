@@ -4,7 +4,6 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { privateHandler } from '../cloud/handler.mjs';
 import { localDay } from '../cloud/journal.mjs';
-import { sameAccountPool } from '../cloud/openrouter-analysis.mjs';
 import { syntheticCoachingFixture } from '../scripts/synthetic-coaching.mjs';
 
 const owner = '11111111-1111-4111-8111-111111111111';
@@ -13,20 +12,9 @@ const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intel
   '20261112120000_gemini_key_rotation.sql', '20261113190000_durable_training_jobs.sql',
   '20261113210000_training_default_gemini.sql', '20261114120000_remove_weight_insight_caps.sql',
   '20261118120000_analysis_model_fallbacks.sql', '20261119120000_training_recovery_consent.sql',
-  '20261127120000_openrouter_analysis.sql'];
+  '20261127120000_openrouter_analysis.sql', '20261127130000_openrouter_rotate_each_call.sql'];
 
-test('pool excludes foreign accounts and stops when the primary account is out of quota', async () => {
-  const keys = ['primary', 'other', 'replacement'];
-  const metadata = remaining => async (_url, opts) => {
-    const key = opts.headers.authorization.slice(7);
-    return Response.json({ data: { creator_user_id: key === 'other' ? 'other-account' : 'primary-account',
-      free_model_daily_requests: { remaining: key === 'other' ? 50 : remaining } } });
-  };
-  assert.deepEqual(await sameAccountPool(keys, metadata(4)), ['primary', 'replacement']);
-  assert.deepEqual(await sameAccountPool(keys, metadata(0)), []);
-});
-
-test('Update Analysis serves a recorded brief immediately, enriches once, and stays usable on quota failure', async () => {
+test('Update Analysis rotates directly through configured keys on every explicit refresh', async () => {
   const live = process.env.FITNESS_LIVE_OPENROUTER === '1';
   if (live) assert.ok(process.env.OPENROUTER_API_KEY, 'Configure the live key');
   const keys = [live ? process.env.OPENROUTER_API_KEY : 'fixture-key', ...Array.from({ length: 9 }, (_, i) => 'fixture-key-' + (i + 2))];
@@ -58,9 +46,7 @@ test('Update Analysis serves a recorded brief immediately, enriches once, and st
     }
   };
   const analysisFetcher = async (url, options) => {
-    if (url.endsWith('/key')) return Response.json({ data: {
-      creator_user_id: 'same-fixture-account', free_model_daily_requests: { remaining: 12 }
-    } });
+    assert.ok(!url.endsWith('/key'), 'configured keys are sent directly without account metadata checks');
     if (url.endsWith('/endpoints')) return live ? fetch(url, options) : Response.json({ data: { endpoints: [{
       tag: 'baidu', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning']
     }] } });
@@ -104,20 +90,20 @@ test('Update Analysis serves a recorded brief immediately, enriches once, and st
     const added = await route('ai-review', { method: 'POST', enrich: true, body });
     assert.equal(added?.enrichment.observation, 'recoveryCoverage');
     assert.equal((await route('ai-review', { method: 'POST', enrich: true, body })).enrichment.observation, 'recoveryCoverage');
-    assert.equal(requests, 1);
+    assert.equal(requests, 2);
     await db.exec("reset role; update openrouter_analysis_cache set choice=null,attempted_at=now()-interval '10 minutes'");
     await asOwner();
     quota = true;
     assert.equal(await route('ai-review', { method: 'POST', enrich: true, body }), null);
     assert.equal((await route('ai-review', { method: 'POST' })).review.report.evidenceHash, body.evidenceHash);
-    assert.equal(requests, 2);
+    assert.equal(requests, 3);
     for (let i = 2; i <= 10; i++) {
       await db.exec("reset role; update openrouter_analysis_cache set attempted_at=now()-interval '10 minutes'");
       await asOwner();
       const routeKey = await api.json('/rest/v1/rpc/claim_openrouter_analysis', { body: {
         analysis_kind: 'training', consent_version: 1, target_key: i.toString(16).padStart(64,'0')
       } });
-      assert.equal(routeKey.slot % keys.length, i % keys.length);
+      assert.equal(routeKey.slot % keys.length, (i + 1) % keys.length);
     }
     await db.query("select set_ai_preference(false,'openrouter-training-v1')");
     const weight = await route('weight-ai', { method: 'POST' });
@@ -153,7 +139,7 @@ test('Update Analysis serves a recorded brief immediately, enriches once, and st
       })]);
       assert.match(markup, /Your coaching brief is up to date.*?<\/p>/s);
       assert.match(markup, /Supporting evidence/);
-      assert.equal(requests, 2);
+      assert.equal(requests, 3);
     } finally {
       Object.assign(globalThis, originals);
     }

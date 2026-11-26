@@ -1,20 +1,21 @@
 # Current state
 
 Updated: 27 November 2026 (Australia/Sydney)
-Completed local increment: recorded analysis with optional OpenRouter selection
+Completed local increment: OpenRouter key rotation on every explicit refresh
 
-The private Training and Weight routes now return a freshly computed report
-before optional inference. OpenRouter uses the verified, zero-priced ERNIE
-endpoint and up to ten same-account keys. The database rolls keys forward
-for new requests and caches validated selections by evidence and consent.
-Provider errors preserve the recorded result. New OpenRouter sharing is
-separate for Training and Weight. The legacy hosted Gemini worker is retired
-in this code, and no production changes have been applied.
+The private Training and Weight routes return a freshly computed report
+before optional inference. Every explicit Update Analysis request now makes a
+new OpenRouter selection attempt and advances the database key sequence, even
+when evidence is unchanged. The verified, zero-priced ERNIE endpoint rotates
+directly across all configured keys without account metadata checks. Provider errors
+preserve the recorded result. New OpenRouter sharing is separate for Training
+and Weight. The legacy hosted Gemini worker is retired in this code; the new
+rotation migration has not been applied to production.
 
-The local Update Analysis scenario used one live OpenRouter completion with
-synthetic evidence. It also verified the button wiring, cached reuse,
-simulated quota failure and ten-slot rotation with local fixtures. Next
-action is to apply the OpenRouter database migration during release.
+The local Update Analysis scenario verified fresh provider calls and key
+rotation across repeated clicks, simulated quota failure, and the ten-slot
+database sequence with synthetic fixtures. Next action is to apply both
+OpenRouter migrations during release.
 See [Training and Weight report provider trial](docs/REPORT_PROVIDER_TRIAL.md).
 
 ## Implemented
