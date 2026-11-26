@@ -39,8 +39,8 @@ export const isScreenshot = activity => activity.sourceFile==='Owner-supplied sc
 export const garminId = activity => activity.provider?.id ?? activity.garminActivityId ?? null;
 export const runTerrain = activity => /track/i.test([activity.fitSubSport,activity.provider?.detail?.activityTypeDTO?.typeKey,activity.sport].join(' '))?'track'
   : /trail/i.test([activity.fitSubSport,activity.provider?.detail?.activityTypeDTO?.typeKey,activity.sport].join(' '))?'trail':'general';
-export const isGarminOutdoorRun = activity => activityKind(activity) === 'run'
+export const isGarminOutdoorRun = (activity, hasGps) => activityKind(activity) === 'run'
   && !isScreenshot(activity)
   && Boolean(garminId(activity) || activity.source === 'Garmin Connect' || activity.source === 'garmin')
-  && Boolean(activity.records?.some(row => Number.isFinite(row.lat) && Number.isFinite(row.lon))
+  && Boolean((hasGps ?? activity.records?.some(row => Number.isFinite(row.lat) && Number.isFinite(row.lon)))
     || ['track_running','trail_running','street_running'].includes(activity.provider?.detail?.activityTypeDTO?.typeKey));

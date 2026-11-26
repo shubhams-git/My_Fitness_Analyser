@@ -1,5 +1,12 @@
 # Decision register
 
+D60 - Keep Training reads proportional to the screen, 27 November 2026.
+Keep one owner-scoped projection of legacy activity summaries, updated in
+the same transaction as library writes. Join current canonical and Journal
+metadata in one database read. Training and Sessions render lightweight
+summaries, with expensive calculations loaded by Progress. Revalidate the
+private tab snapshot on return and every 30 seconds while Training is visible.
+
 D59 - Resilient Training coaching routes, 27 November 2026. Use NVIDIA,
 Particle and ERNIE in that order. Recheck availability, structured outputs
 and zero pricing before sending evidence. Retry daily quota errors on

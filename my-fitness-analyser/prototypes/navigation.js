@@ -1,9 +1,12 @@
-import { logout,refreshView,viewSnapshot } from './session.js';
+import { logout,refreshView,signInPath,viewSnapshot } from './session.js';
 
 const training=()=>import('./training.js').then(module=>module.mountTraining);
 const pages={
   today:{title:'Training',styles:['coaching','training-focus','zones'],load:training},
-  progress:{title:'Progress',styles:['training-focus','progress','activity-visuals','zones'],load:training},
+  progress:{title:'Progress',styles:['training-focus','progress','activity-visuals','zones'],load:async()=>{
+    const [mount,{mountProgress}]=await Promise.all([training(),import('./progress.js')]);
+    return props=>mount({...props,mountProgress});
+  }},
   sessions:{title:'Sessions',styles:['training-focus'],load:training},
   journal:{title:'Journal',description:'Weight trends and gym sessions.',styles:['journal','journal-capture','zones'],load:()=>import('./journal.js').then(module=>module.mountJournal)},
   account:{title:'Account',styles:['account','coaching','zones'],load:()=>import('./account.js').then(module=>module.mountAccount)},
@@ -20,7 +23,7 @@ const signOutStatus=document.querySelector('#sign-out-status');
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const assets=new Map();
 const scrollPositions=new Map();
-let active,visit=0,prefetchTimer;
+let active,visit=0;
 let signOutTrigger;
 let motionEnabled=true;
 try{motionEnabled=localStorage.getItem('mfa-visual-motion')!=='off';}catch{}
@@ -33,7 +36,7 @@ function readRoute(url){
   if(path==='/training'||path===''&&!params.has('activity')&&!params.has('scenario')){
     const view=['progress','sessions'].includes(requested)?requested:url.hash==='#progress'?'progress':'today';
     const window=params.get('window')==='all'?'all':'90';
-    return {view,window,tag:'training',endpoint:'/api/training?window='+window};
+    return {view,window,tag:'training',endpoint:'/api/training?window='+window+(view==='progress'?'':'&view='+view)};
   }
   if(path==='/journal'){
     const window=['30','all'].includes(params.get('window'))?params.get('window'):'90';
@@ -141,25 +144,10 @@ function warm(url,priority='low'){
     void refreshView(route.endpoint,route.tag,{priority}).catch(()=>{});
   }
 }
-function warmNext(view,signal){
-  clearTimeout(prefetchTimer);
-  if(navigator.connection?.saveData||['2g','slow-2g'].includes(navigator.connection?.effectiveType))return;
-  prefetchTimer=setTimeout(()=>{
-    if(signal.aborted||document.hidden)return;
-    if(view==='today'||view==='progress'){
-      warm(new URL('/journal',location.origin));
-      if(view==='today'){
-        void prepare('progress').catch(()=>{});
-      }
-    }else warm(new URL('/training',location.origin));
-  },350);
-}
-
 async function show(url,{key,restore,focus=false,force=false}={}){
   const route=readRoute(url);
   if(!route)return;
   active?.controller.abort();
-  clearTimeout(prefetchTimer);
   const controller=new AbortController();
   const {signal}=controller;
   const current={controller,key,route,ready:false};
@@ -195,14 +183,31 @@ async function show(url,{key,restore,focus=false,force=false}={}){
     current.content=content;
     signal.addEventListener('abort',()=>content.abort(),{once:true});
     outlet.replaceChildren(sync,root);
-    mount({root,route,data,signal:content.signal,navigate:open,toggleMotion,requestSignOut:()=>showSignOut(signOut)});
+    const refresh=mount({root,route,data,signal:content.signal,navigate:open,toggleMotion,requestSignOut:()=>showSignOut(signOut)});
+    if(route.view==='today'){
+      current.updateToday=async pending=>{
+        try{
+          const next=await pending;
+          if(signal.aborted||current!==active)return;
+          if(JSON.stringify(next)!==JSON.stringify(data)){refresh(next);data=next;}
+          sync.replaceChildren();
+        }catch(error){
+          if(signal.aborted||current!==active||error.name==='AbortError')return;
+          if(error.status===428){location.replace('/account#garmin-connection');return;}
+          if(error.status===403){outlet.replaceChildren();location.replace(signInPath());return;}
+          if(error.status===401)return;
+          retry(sync,'Showing saved training. Couldn’t refresh.',()=>current.updateToday(
+            refreshView(route.endpoint,route.tag,{force:true,priority:'high'})));
+        }
+      };
+      performance.mark('training-content-ready');
+    }
     if(route.view==='account'){
       root.querySelector('.ac-controls')?.append(document.querySelector('#account-controls').content.cloneNode(true));
       updateMotion();
     }
     current.ready=true;
     if(reposition)position({...place,focus:place.focus||restoreHeading});
-    warmNext(route.view,signal);
     return {root,sync};
   };
   try{
@@ -216,6 +221,7 @@ async function show(url,{key,restore,focus=false,force=false}={}){
     }
     const rendered=update(cached.value,mount);
     if(!request||signal.aborted)return;
+    if(current.updateToday){await current.updateToday(request);return;}
     const {root,sync}=rendered;
     let interacted=false;
     const mark=()=>{interacted=true;};
@@ -272,6 +278,7 @@ function rememberVisit(href){
 function open(url,{reload=false,href}={}){
   if(location.href===url.href){
     if(reload||active?.failed)void show(url,{key:active?.key??0,focus:true,force:true});
+    else refreshVisibleTraining();
     return;
   }
   rememberVisit(href);
@@ -301,6 +308,16 @@ addEventListener('popstate',()=>{
   rememberVisit(document.activeElement?.closest('a[href]')?.getAttribute('href'));
   void show(new URL(location.href),{key,restore:scrollPositions.get(key),focus:true});
 });
+function refreshVisibleTraining(){
+  const current=active;
+  if(document.hidden||!current?.updateToday||signOutDialog.open||
+    viewSnapshot(current.route.endpoint,current.route.tag)?.fresh)return;
+  void current.updateToday(refreshView(current.route.endpoint,current.route.tag,{priority:'high'}));
+}
+document.addEventListener('visibilitychange',refreshVisibleTraining);
+addEventListener('online',refreshVisibleTraining);
+setInterval(refreshVisibleTraining,30000);
+
 function toggleMotion(){
   if(reduced.matches)return;
   motionEnabled=!motionEnabled;

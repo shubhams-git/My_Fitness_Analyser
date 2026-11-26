@@ -22,6 +22,14 @@ Training now retries one transient private data read in the background.
 Tapping the active Training tab retries a failed navigation. Production logs
 showed intermittent Training API 503 responses during the reported incident.
 
+Training and Sessions use a compact, owner-scoped database projection with
+transactional write refresh. Progress retains the detailed route, zone and
+best-effort calculations. The largest production legacy snapshot measured
+7,433,559 bytes uncompressed. Its compact projection measured 31,271 bytes.
+Training revalidates saved tab data on return and every 30 seconds while visible.
+
+Next action: measure cold and return visits on the owner's physical iPhone.
+
 ## Implemented
 
 - Account now has a compact profile, section shortcuts, a Garmin-first task

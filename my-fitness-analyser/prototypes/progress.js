@@ -1,3 +1,4 @@
+import { recordedTime } from './training-format.js';
 import {goalMarkup} from './goals-view.js';
 import {progressZonesMarkup} from './zone-view.js';
 import { mountBestHistory,effortDistance } from './best-history.js';
@@ -6,11 +7,6 @@ import { patternMarkup } from './progress-patterns.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const km=v=>new Intl.NumberFormat('en-AU',{maximumFractionDigits:2}).format(v/1000);
 const time=v=>{const n=Math.round(v);return Math.floor(n/60)+':'+String(n%60).padStart(2,'0');};
-export function recordedTime(value){
- if(!Number.isFinite(value))return '—';
- const minutes=Math.round(value/60);
- return minutes<60?minutes+' min':Math.floor(minutes/60)+'h '+minutes%60+'m';
-}
 const date=v=>new Date(v+'T12:00Z').toLocaleDateString('en-AU',{day:'numeric',month:'short',timeZone:'UTC'});
 const month=v=>new Date(v+'-01T12:00Z').toLocaleDateString('en-AU',{month:'long',year:'numeric',timeZone:'UTC'});
 const distance=effortDistance;

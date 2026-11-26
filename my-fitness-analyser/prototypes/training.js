@@ -1,7 +1,6 @@
 import {goalMarkup} from './goals-view.js';
 import { privateJson,refreshView } from './session.js';
-import { mountCoaching } from './coaching.js';
-import { mountProgress,recordedTime } from './progress.js';
+import { recordedTime } from './training-format.js';
 import { activityLabels } from './activity-kind.js';
 
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -13,7 +12,7 @@ const date=v=>new Date(v+'T12:00Z').toLocaleDateString('en-AU',{day:'numeric',mo
 const arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>';
 const activityUrl=s=>'/app.html?activity='+encodeURIComponent(s.id);
 const label=kind=>activityLabels[kind]||'Workout';
-export function mountTraining({root,route,data:initial,signal}){
+export function mountTraining({root,route,data:initial,signal,mountProgress}){
 const view=route.view;
 const params=new URLSearchParams(location.search);
 let data=initial,windowChoice=route.window,type=['run','other'].includes(params.get('type'))?params.get('type'):'all',shown=Math.max(12,Math.min(Number(params.get('shown'))||12,data.sessions.length||12)),busy=false;
@@ -27,7 +26,7 @@ function detail(s){
 }
 function url(next){return next==='today'?'/training':'/training?view='+next;}
 function rows(sessions){return sessions.map(s=>`<a class="td-session" href="${detail(s)}"><span class="td-date">${date(s.date)}</span><span class="td-session-name"><strong>${esc(s.title)}</strong><small>${label(s.kind)} · ${esc(s.source)}${s.sourceKind==='screenshot'?' summary':''}</small></span><span><strong>${distance(s.distanceM)}</strong><small>${time(s.durationS)}</small></span><span class="td-pace">${s.paceSPerKm===null?'':pace(s.paceSPerKm)+' <small>/km</small>'}</span>${arrow}</a>`).join('');}
-function latest(){const s=data.sessions.find(session=>session.run)||data.sessions[0];if(!s)return `<section class="td-latest td-empty" aria-labelledby="latest-title"><h2 id="latest-title">Add your first activity</h2><p>Sync Garmin, import a FIT recording or send a screenshot from Nike Run Club or Strava for review.</p><a class="primary-button" href="/account#connections">Go to Garmin &amp; imports</a></section>`;
+function latest(){const s=data.latestSession??data.sessions.find(session=>session.run)??data.sessions[0];if(!s)return `<section class="td-latest td-empty" aria-labelledby="latest-title"><h2 id="latest-title">Add your first activity</h2><p>Sync Garmin, import a FIT recording or send a screenshot from Nike Run Club or Strava for review.</p><a class="primary-button" href="/account#connections">Go to Garmin &amp; imports</a></section>`;
  const metrics=[s.distanceM>0&&['Distance',distance(s.distanceM)],s.paceSPerKm!=null&&['Average pace',pace(s.paceSPerKm)+' /km'],s.durationS!=null&&['Recorded time',recordedTime(s.durationS)]].filter(Boolean);
  const checkin=s.run&&!s.checkinComplete;
  return `<section class="td-latest" aria-labelledby="latest-title"><div class="td-section-top"><h2 id="latest-title">${s.run?'Latest run':'Latest activity'}</h2><time datetime="${esc(s.date)}">${date(s.date)}</time></div><div class="td-latest-title"><h3>${esc(s.title)}</h3></div>${metrics.length?`<dl class="td-latest-metrics">${metrics.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`:''}<div class="td-latest-actions">${checkin?`<a class="primary-button" href="${detail(s)}#checkin">Log how it felt</a><a class="text-button" href="${detail(s)}">View run</a>`:`<a class="primary-button" href="${detail(s)}">${s.run?'View run':'View activity'}</a>${s.run?`<a class="text-button" href="${detail(s)}#checkin">Edit check-in</a>`:''}`}</div></section>`;}
@@ -50,7 +49,15 @@ function render(){
  disposeProgress?.();
  root.innerHTML=`<main id="training-main" class="td-main" data-view="${view}">${view==='today'?`<div class="td-page-heading"><div><h1>Training</h1><p><time datetime="${esc(data.anchor)}">${new Date(data.anchor+'T12:00Z').toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})}</time>${data.dataset==='synthetic'?' · Synthetic preview':''}</p></div></div><div class="td-home-grid">${latest()}${data.sessions.length?`<section class="td-coach" id="home-coach" aria-label="Coaching brief"></section><aside>${week()}${workouts()}${data.cloud&&data.goals?.weekly?.status&&data.goals.weekly.status!=='unset'?goalMarkup(data.goals.weekly,'weekly-distance'):''}</aside>`:''}</div>${data.sessions.length?`<section class="td-recent" aria-labelledby="recent-title"><div class="td-section-top"><h2 id="recent-title">Recent activities</h2><a href="${url('sessions')}">All sessions ${arrow}</a></div><div class="td-session-list">${rows(data.sessions.slice(0,4))}</div></section>`:''}`:view==='sessions'?sessions():`<div class="td-page-heading"><div><h1>Progress</h1><p>Compare your runs by month.</p></div>${windows()}</div><section id="progress" class="pr-section" aria-label="Training progress"></section><details class="td-record-details"><summary>Sources and calculations</summary><p>Running totals include recorded runs and imported summaries. Treadmill and cycling distances stay separate. Recorded time can come from timer, running, moving or elapsed time. GPS efforts and zone charts require samples. Missing sessions are unknown.</p></details>`}<footer class="td-footer"><a href="/account#connections">Garmin &amp; imports</a><span id="sync-status" role="status"></span>${data.local||data.garminConfigured?'<button class="text-button" id="sync">Sync Garmin</button>':''}</footer></main><p class="td-notice" id="notice" role="status"></p>`;
  if(view==='progress')disposeProgress=mountProgress($('#progress'),data);
- if(view==='today'){const target=$('#home-coach');if(target&&data.cloud){if(coachingRoot)target.replaceWith(coachingRoot);else{coachingRoot=target;void mountCoaching(target,{signal});}}else target?.remove();}
+ if(view==='today'){const target=$('#home-coach');if(target&&data.cloud){if(coachingRoot)target.replaceWith(coachingRoot);else{
+  coachingRoot=target;
+  void import('./coaching.js').then(({mountCoaching})=>{
+   if(!signal.aborted&&target.isConnected)void mountCoaching(target,{signal});
+  }).catch(()=>{
+   if(signal.aborted||!target.isConnected)return;
+   target.textContent='The coaching brief could not load. Reopen Training to try again.';
+  });
+ }}else target?.remove();}
  bind();
 }
 function bind(){
@@ -104,7 +111,7 @@ function rememberSessions(){
  history.replaceState(history.state,'',url);
 }
 async function load(choice,{force}){
- const next=await refreshView('/api/training?window='+choice,'training',{force});
+ const next=await refreshView('/api/training?window='+choice+(view==='sessions'?'&view=sessions':''),'training',{force});
  if(signal.aborted)return;
  data=next;
  windowChoice=choice;
@@ -115,4 +122,17 @@ async function load(choice,{force}){
 }
 signal.addEventListener('abort',()=>disposeProgress?.(),{once:true});
 render();
+if(view==='today')return next=>{
+ const focus=root.contains(document.activeElement)?document.activeElement:null;
+ const href=focus?.closest('a[href]')?.getAttribute('href');
+ const top=scrollY;
+ data=next;
+ render();
+ if(focus&&!focus.isConnected){
+  const link=[...root.querySelectorAll('a[href]')].find(item=>item.getAttribute('href')===href);
+  const target=link??root.querySelector('h1');
+  if(target){if(!link)target.tabIndex=-1;target.focus({preventScroll:true});}
+ }else if(focus&&document.activeElement!==focus)focus.focus({preventScroll:true});
+ if(Math.abs(scrollY-top)>2)scrollTo({top,behavior:'instant'});
+};
 }

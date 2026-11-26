@@ -15,10 +15,10 @@ const monday=date=>{const d=new Date(date);d.setUTCHours(0,0,0,0);d.setUTCDate(d
 const identities=a=>['id:'+a.id,...(a.sourceHash?['fit:'+a.sourceHash]:[]),...(garminId(a)?['garmin:'+garminId(a)]:[]),...(a.legacyAliases||[]).map(id=>'id:'+id)];
 export function mergeTrainingActivities(seeds,saved){const map=new Map(seeds.filter(a=>!a.synthetic).map(a=>[a.id,a]));for(const a of saved){const keys=identities(a);for(const [id,b]of map)if(identities(b).some(k=>keys.includes(k)))map.delete(id);map.set(a.id,a);}return [...map.values()];}
 
-export function trainingDataset(activities,feedback={}, {window='90',anchor=calendarDay(),synthetic=false,outdoorGarminOnly=false,includeImportedRuns=false,garminGoals=false,zoneVersions=[],goalVersions=[]}={}){
+export function trainingDataset(activities,feedback={}, {window='90',anchor=calendarDay(),synthetic=false,outdoorGarminOnly=false,includeImportedRuns=false,garminGoals=false,zoneVersions=[],goalVersions=[],light=false}={}){
   const seen=new Map(),selected=new Set(),aliases=new Map();let sessions=[];
   const eligible=a=>!outdoorGarminOnly||isGarminOutdoorRun(a)||(includeImportedRuns&&isScreenshot(a)&&activityKind(a)==='run');
-  const quality=a=>4*Boolean(a.canonical)+2*Boolean(a.records?.length)+Number(Boolean(garminId(a)));
+  const quality=a=>4*Boolean(a.canonical)+2*Boolean(light?a.recordCount??a.records?.length:a.records?.length)+Number(Boolean(garminId(a)));
   const candidates=activities.filter(a=>Boolean(a.synthetic)===synthetic&&Number.isFinite(dateMs(a.date))&&a.date<=anchor)
     .sort((a,b)=>quality(b)-quality(a)||a.id.localeCompare(b.id));
   for(const a of candidates){
@@ -34,8 +34,9 @@ export function trainingDataset(activities,feedback={}, {window='90',anchor=cale
   }
   const sorted=[...selected].sort((a,b)=>b.date.localeCompare(a.date)||(b.startInstant||b.time||'').localeCompare(a.startInstant||a.time||'')||a.id.localeCompare(b.id));
   for(const a of sorted){
-    const screenshot=isScreenshot(a),garminOutdoor=isGarminOutdoorRun(a),records=screenshot?[]:(a.records||[]),activity={...a,records};
-    const gps=records.filter(r=>Number.isFinite(r.lat)&&Number.isFinite(r.lon)).length;
+    const screenshot=isScreenshot(a),records=screenshot||light?[]:(a.records||[]),activity={...a,records};
+    const gps=light?Number(!screenshot&&Boolean(a.hasGps)):records.filter(r=>Number.isFinite(r.lat)&&Number.isFinite(r.lon)).length;
+    const garminOutdoor=isGarminOutdoorRun(a,gps>0);
     const kind=activityKind(a),providerKind=a.provider?.detail?.activityTypeDTO?.typeKey||'';
     const environment=['treadmill','stationary-bike','elliptical','stairs'].includes(kind)||/indoor/.test(providerKind)?'indoor':gps||garminOutdoor?'outdoor':'unknown';
     const basis=['timer','running','moving','elapsed'].find(k=>Number.isFinite(a[k])&&a[k]>0)||'unavailable',duration=basis==='unavailable'?null:a[basis];
@@ -51,11 +52,17 @@ export function trainingDataset(activities,feedback={}, {window='90',anchor=cale
     const spark=records.filter(r=>Number.isFinite(r.hr));const stride=Math.max(1,Math.ceil(spark.length/48));
     const checkin=feedback[a.id]??[...aliases.get(a)].map(id=>feedback[id]).find(Boolean);
     const effort=Number(checkin?.answers?.effort),effortRating=Number.isInteger(effort)&&effort>=1&&effort<=10?effort:null;
-    sessions.push({zones:run&&!screenshot?activityZones(activity,zoneVersions):null,id:a.id,title:a.title,date:a.date,sport:a.sport,kind,terrain,source:a.source,sourceKind:screenshot?'screenshot':garminId(a)||['Garmin Connect','garmin'].includes(a.source)?'garmin':a.sourceFile==='Stored source summary'?'summary':'fit',environment,run,garminOutdoor,distanceM,durationS:duration,durationBasis:basis,paceSPerKm:pace,paceBasis:a.displayedPace!=null?'displayed':basis,hrBpm:number(a.hr),gpsSamples:gps,recordCount:records.length,movingFraction,comparable,flags,bestEfforts:run&&!screenshot?bestEfforts(activity):[],effortRating,discomfort:['none','mild','affected'].includes(checkin?.answers?.discomfort)?checkin.answers.discomfort:null,checkinComplete:checkin?.complete===true,sparkline:spark.filter((_,i)=>i%stride===0).map(r=>({t:r.t,value:r.hr}))});
+    sessions.push({zones:!light&&run&&!screenshot?activityZones(activity,zoneVersions):null,id:a.id,title:a.title,date:a.date,sport:a.sport,kind,terrain,source:a.source,sourceKind:screenshot?'screenshot':garminId(a)||['Garmin Connect','garmin'].includes(a.source)?'garmin':a.sourceFile==='Stored source summary'?'summary':'fit',environment,run,garminOutdoor,distanceM,durationS:duration,durationBasis:basis,paceSPerKm:pace,paceBasis:a.displayedPace!=null?'displayed':basis,hrBpm:number(a.hr),gpsSamples:gps,recordCount:records.length,movingFraction,comparable,flags,bestEfforts:!light&&run&&!screenshot?bestEfforts(activity):[],effortRating,discomfort:['none','mild','affected'].includes(checkin?.answers?.discomfort)?checkin.answers.discomfort:null,checkinComplete:checkin?.complete===true,sparkline:spark.filter((_,i)=>i%stride===0).map(r=>({t:r.t,value:r.hr}))});
   }
   if(outdoorGarminOnly){const ids=new Set(sorted.filter(eligible).map(a=>a.id));sessions=sessions.filter(s=>ids.has(s.id));}
   const goalSessions=garminGoals?sessions.filter(s=>s.garminOutdoor):sessions;
   if(window!=='all')sessions=sessions.filter(s=>dateMs(s.date)>=dateMs(anchor)-90*day);
+  if(light){
+    const projected=sessions.map(({id,title,date,kind,source,sourceKind,run,distanceM,durationS,paceSPerKm,checkinComplete})=>
+      ({id,title,date,kind,source,sourceKind,run,distanceM,durationS,paceSPerKm,checkinComplete}));
+    return {anchor,window,dataset:'personal',sessions:projected,summary:recordedTraining(sessions,anchor),
+      goals:runningGoalProgress(goalSessions,goalVersions,anchor)};
+  }
   const weeks=Array.from({length:8},(_,i)=>{const start=monday(dateMs(anchor)-(7-i)*7*day);return {start,distanceM:0,sessions:0,garminM:0,historicalM:0};});
   for(const s of sessions){const week=weeks.find(w=>w.start===monday(dateMs(s.date)));if(week){week.distanceM+=s.distanceM??0;week.sessions++;week[s.sourceKind==='screenshot'?'historicalM':'garminM']+=s.distanceM??0;}}
   const metrics={sessions:sessions.length,runs:sessions.filter(s=>s.run).length,walks:sessions.filter(s=>s.sport==='Walk').length,distanceM:sessions.reduce((n,s)=>n+(s.distanceM??0),0),recordedTimeS:sessions.reduce((n,s)=>n+(s.durationS??0),0),durationCoverage:sessions.filter(s=>s.durationS!==null).length,hrSessions:sessions.filter(s=>s.hrBpm!==null).length,gpsSessions:sessions.filter(s=>s.gpsSamples>0).length,paceSessions:sessions.filter(s=>s.paceSPerKm!==null&&s.run).length,comparableSessions:sessions.filter(s=>s.comparable).length,checkins:sessions.filter(s=>s.checkinComplete).length};

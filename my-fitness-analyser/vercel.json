@@ -61,6 +61,7 @@
     { "source": "/journal.css", "destination": "/prototypes/journal.css" },
     { "source": "/training", "destination": "/prototypes/shell.html" },
     { "source": "/training.html", "destination": "/prototypes/shell.html" },
+    { "source": "/training-format.js", "destination": "/prototypes/training-format.js" },
     { "source": "/training.js", "destination": "/prototypes/training.js" },
     { "source": "/training.css", "destination": "/prototypes/training.css" },
     { "source": "/api/analysis/status", "destination": "/api/review" },

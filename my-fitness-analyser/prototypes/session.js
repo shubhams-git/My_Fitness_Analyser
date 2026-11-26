@@ -5,6 +5,7 @@ const logoutUrl='/api/private?route=logout';
 const maxAge=30*60*1000;
 const freshFor=45*1000;
 const maxEntries=12;
+const isToday=url=>url.startsWith('/api/training?')&&new URLSearchParams(url.split('?')[1]).get('view')==='today';
 const snapshots=new Map(),requests=new Map(),mutations=new Map();
 let generation=0,identity;
 let sessionRequests=new AbortController();
@@ -62,9 +63,9 @@ export function viewSnapshot(url,tag){
   if(!entry&&session!==null){
     try{entry=JSON.parse(sessionStorage.getItem(prefix+tag+':'+url));}catch{}
   }
-  if(!entry||entry.tag!==tag||entry.session!==session||Date.now()-entry.at>maxAge||
+  if(!entry||entry.tag!==tag||entry.session!==session||Date.now()-entry.at>(isToday(url)?5*60*1000:maxAge)||
      (identity&&entry.owner&&entry.owner!==identity))return;
-  return {...entry,fresh:Date.now()-entry.at<freshFor};
+  return {...entry,fresh:Date.now()-entry.at<(isToday(url)?15000:freshFor)};
 }
 
 export function refreshView(url,tag,{force=false,priority='auto'}={}){
