@@ -209,6 +209,22 @@ Cached responses use zero requests. A failed request does not retry through
 another key. All keys use the same account quota. Members opt in to the new
 provider separately for Training and Weight.
 
+Before release, verify each proposed production credential through
+OpenRouter's key metadata. The app anchors the pool to the account behind
+the primary key and excludes keys from a different account. If that account
+has no free requests left, the app serves the recorded result without a
+completion request. Since the supplied test credentials were shared in
+chat, use freshly issued same-account credentials for deployment.
+
+Credential preflight verified six distinct test keys. OpenRouter reported
+six different creator/workspace identities. One synthetic analysis request
+per key produced three validated zero-cost selections and three HTTP 429
+responses from the provider. The primary account retained four free requests.
+Vercel production is reachable through the CLI and still uses its existing
+Gemini configuration. Release order is database migration, replacement
+credentials in Vercel, deploy, then verify Update Analysis and the recorded
+fallback through the hosted app.
+
 ```powershell
 node --test tests/openrouter-update.test.mjs
 $env:FITNESS_LIVE_OPENROUTER='1'

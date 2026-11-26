@@ -10,6 +10,35 @@ const policy = { only: [provider], allow_fallbacks: false, require_parameters: t
   max_price: { prompt: 0, completion: 0, request: 0 } };
 const zero = value => value === 0 || typeof value === 'string' && /^0+(?:\.0+)?$/.test(value);
 const routeCache = new WeakMap();
+const accountCache = new WeakMap();
+
+export async function sameAccountPool(keys, fetcher) {
+  let entries = accountCache.get(fetcher);
+  if (!entries) accountCache.set(fetcher, entries = new Map());
+  const signal = AbortSignal.timeout(2500);
+  const metadata = await Promise.all(keys.map(async key => {
+    const cached = entries.get(key);
+    if (cached?.expires > Date.now()) return cached;
+    try {
+      const res = await fetcher(root + '/key', { headers: { authorization: 'Bearer ' + key }, redirect: 'error', signal });
+      if (!res.ok) return null;
+      const { data } = await res.json();
+      const account = data?.organization_id ? 'org:' + data.organization_id
+        : data?.creator_user_id ? 'user:' + data.creator_user_id : null;
+      const remaining = data?.free_model_daily_requests?.remaining;
+      const entry = { account, remaining, expires: Date.now() + 15000 };
+      entries.set(key, entry);
+      return entry;
+    } catch {
+      return null;
+    }
+  }));
+  const account = metadata[0]?.account;
+  if (!account) return [];
+  const sameAccount = metadata.filter(entry => entry?.account === account);
+  if (!sameAccount.every(entry => Number.isSafeInteger(entry.remaining) && entry.remaining > 0)) return [];
+  return keys.filter((_, slot) => metadata[slot]?.account === account);
+}
 
 async function eligibleRoute(fetcher, signal) {
   const cached = routeCache.get(fetcher);
@@ -110,7 +139,14 @@ export class RecordedAnalysis {
       let selection = claim?.selection;
       if (claim?.lease) {
         if (!Number.isSafeInteger(claim.slot) || claim.slot < 0) return null;
-        selection = await select(task, this.keys[claim.slot % this.keys.length], this.fetcher, allowed);
+        const keys = await sameAccountPool(this.keys, this.fetcher);
+        if (!keys.length) return null;
+        try {
+          selection = await select(task, keys[claim.slot % keys.length], this.fetcher, allowed);
+        } finally {
+          const entries = accountCache.get(this.fetcher);
+          for (const key of keys) entries?.delete(key);
+        }
         if (!selection || !await rpc('finish_openrouter_analysis', { ...args, lease_id: claim.lease, selection })) return null;
       }
       if (!selection || !await allowed()) return null;

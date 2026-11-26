@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { privateHandler } from '../cloud/handler.mjs';
 import { localDay } from '../cloud/journal.mjs';
+import { sameAccountPool } from '../cloud/openrouter-analysis.mjs';
 import { syntheticCoachingFixture } from '../scripts/synthetic-coaching.mjs';
 
 const owner = '11111111-1111-4111-8111-111111111111';
@@ -13,6 +14,17 @@ const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intel
   '20261113210000_training_default_gemini.sql', '20261114120000_remove_weight_insight_caps.sql',
   '20261118120000_analysis_model_fallbacks.sql', '20261119120000_training_recovery_consent.sql',
   '20261127120000_openrouter_analysis.sql'];
+
+test('pool excludes foreign accounts and stops when the primary account is out of quota', async () => {
+  const keys = ['primary', 'other', 'replacement'];
+  const metadata = remaining => async (_url, opts) => {
+    const key = opts.headers.authorization.slice(7);
+    return Response.json({ data: { creator_user_id: key === 'other' ? 'other-account' : 'primary-account',
+      free_model_daily_requests: { remaining: key === 'other' ? 50 : remaining } } });
+  };
+  assert.deepEqual(await sameAccountPool(keys, metadata(4)), ['primary', 'replacement']);
+  assert.deepEqual(await sameAccountPool(keys, metadata(0)), []);
+});
 
 test('Update Analysis serves a recorded brief immediately, enriches once, and stays usable on quota failure', async () => {
   const live = process.env.FITNESS_LIVE_OPENROUTER === '1';
@@ -46,6 +58,9 @@ test('Update Analysis serves a recorded brief immediately, enriches once, and st
     }
   };
   const analysisFetcher = async (url, options) => {
+    if (url.endsWith('/key')) return Response.json({ data: {
+      creator_user_id: 'same-fixture-account', free_model_daily_requests: { remaining: 12 }
+    } });
     if (url.endsWith('/endpoints')) return live ? fetch(url, options) : Response.json({ data: { endpoints: [{
       tag: 'baidu', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning']
     }] } });
