@@ -191,3 +191,31 @@ disappeared or newly priced routes immediately. Candidate models should earn
 promotion with synthetic validation and recent latency and completion scores.
 An empty allowlist, failed call or exhausted quota leaves a usable recorded
 report. There is no production routing change in this follow-up.
+
+## Local migration and release order
+
+The local implementation returns the recorded report from the existing
+Update Analysis endpoint. Its client starts a separate optional enrichment
+request after displaying the report. OpenRouter sees only the shortlisted
+facts and returns identifiers. The app validates these and renders its own
+copy. Timeout, rate limit, expired route, invalid output and missing or
+unconfigured credentials leave the recorded report available.
+
+Apply `20261127120000_openrouter_analysis.sql` before the application release.
+Set `OPENROUTER_API_KEY` in the server environment and optionally add
+`OPENROUTER_API_KEY_2` through `OPENROUTER_API_KEY_10` from the same account.
+The database assigns keys round-robin across instances for new requests.
+Cached responses use zero requests. A failed request does not retry through
+another key. All keys use the same account quota. Members opt in to the new
+provider separately for Training and Weight.
+
+```powershell
+node --test tests/openrouter-update.test.mjs
+$env:FITNESS_LIVE_OPENROUTER='1'
+node --env-file=.env --test tests/openrouter-update.test.mjs
+Remove-Item Env:FITNESS_LIVE_OPENROUTER
+```
+
+The optional live form uses one completion request with generated Training
+data. The test covers the private routes, consent and cache migration,
+ten-slot rotation, fresh report rendering and a simulated OpenRouter 429.

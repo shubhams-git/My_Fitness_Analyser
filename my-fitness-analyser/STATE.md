@@ -1,16 +1,21 @@
 # Current state
 
 Updated: 27 November 2026 (Australia/Sydney)
-Completed increment: mobile account and sign-out review (F23/F24)
+Completed local increment: recorded analysis with optional OpenRouter selection
 
-Local analysis trials, 20–27 November 2026. Standalone code builds recorded
-Weight summaries and secondary Training and Weight observations. Synthetic
-evaluation verified OpenRouter free routes and found the xAI team needed
-credits. The results favour recorded reports by default and a pinned
-OpenRouter route for optional finding selection. Hosted analysis is outside
-the trial. See [Training and Weight report provider trial](docs/REPORT_PROVIDER_TRIAL.md).
-The proposed next increment is to wire recorded reports into Training and
-Weight and verify their rendering before enabling the optional model.
+The private Training and Weight routes now return a freshly computed report
+before optional inference. OpenRouter uses the verified, zero-priced ERNIE
+endpoint and up to ten same-account keys. The database rolls keys forward
+for new requests and caches validated selections by evidence and consent.
+Provider errors preserve the recorded result. New OpenRouter sharing is
+separate for Training and Weight. The legacy hosted Gemini worker is retired
+in this code, and no production changes have been applied.
+
+The local Update Analysis scenario used one live OpenRouter completion with
+synthetic evidence. It also verified the button wiring, cached reuse,
+simulated quota failure and ten-slot rotation with local fixtures. Next
+action is to apply the OpenRouter database migration during release.
+See [Training and Weight report provider trial](docs/REPORT_PROVIDER_TRIAL.md).
 
 ## Implemented
 

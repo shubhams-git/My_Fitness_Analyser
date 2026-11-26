@@ -5,6 +5,7 @@
     { "source": "/arrival.css", "destination": "/prototypes/arrival.css" },
     { "source": "/arrival.js", "destination": "/prototypes/arrival.js" },
     { "source": "/activity-kind.js", "destination": "/prototypes/activity-kind.js" },
+    { "source": "/analysis-consent.js", "destination": "/prototypes/analysis-consent.js" },
     { "source": "/goal-model.js", "destination": "/prototypes/goal-model.js" },
     { "source": "/goals-view.js", "destination": "/prototypes/goals-view.js" },
     { "source": "/zone-model.js", "destination": "/prototypes/zone-model.js" },

@@ -1,5 +1,13 @@
 # Decision register
 
+D55 — Recorded reports with optional OpenRouter selection, 27 November 2026.
+Return Training and Weight reports before inference. Use the tested ERNIE
+free route only to select from verified observations after a new sharing
+opt-in. Pin the model and provider, cap prices at zero and stop after one
+attempt. Rotate up to ten same-account server keys through an atomic database
+sequence. The keys share one quota. Keep the recorded report on any
+provider failure.
+
 D54 — Manual member invitations, 20 November 2026. Let an operator generate a
 Supabase invitation code for an allowlisted email and send it directly. Verify
 the code through Supabase and claim membership before issuing a session.

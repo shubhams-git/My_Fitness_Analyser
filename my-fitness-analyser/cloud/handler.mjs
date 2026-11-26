@@ -9,13 +9,14 @@ import { trainingDataset } from '../prototypes/training-data.mjs';
 import { activityKind } from '../prototypes/activity-kind.js';
 import { CloudJournal,journalProjection,localDay } from './journal.mjs';
 import { WeightIntelligence } from './weight-intelligence.mjs';
-import { TrainingIntelligence,aiPreference,setAiPreference,recentStrength,TRAINING_DISCLOSURE } from './intelligence.mjs';
+import { TrainingIntelligence,recentStrength } from './intelligence.mjs';
+import { RecordedAnalysis } from './openrouter-analysis.mjs';
 
 export async function readBody(request,limit=3.5*1024*1024){
   if(request.body!==undefined){const bytes=Buffer.isBuffer(request.body)?request.body:Buffer.from(typeof request.body==='string'?request.body:JSON.stringify(request.body));if(bytes.length>limit)throw new CloudError(413,'Choose a file smaller than 3.5 MB.');return bytes;}
   let size=0;const parts=[];for await(const chunk of request){size+=chunk.length;if(size>limit)throw new CloudError(413,'Choose a file smaller than 3.5 MB.');parts.push(Buffer.from(chunk));}return Buffer.concat(parts);
 }
-export async function privateHandler(request,response,route,{configReader=cloudConfig,auth=authorize,libraryFactory=api=>new CloudLibrary(api),env=process.env}={}){
+export async function privateHandler(request,response,route,{configReader=cloudConfig,auth=authorize,libraryFactory=api=>new CloudLibrary(api),env=process.env,analysisFetcher=fetch}={}){
   const started=performance.now();
   let authTime;
   const send=(status,value)=>{const body=JSON.stringify(value);if(Buffer.byteLength(body)>4000000)throw new CloudError(413,'This library exceeds the current online alpha size limit. Your data is preserved.');response.statusCode=status;response.setHeader('Content-Type','application/json');response.setHeader('Server-Timing',authTime===undefined?'app;dur='+Math.round(performance.now()-started):'auth;dur='+authTime+', view;dur='+Math.max(0,Math.round(performance.now()-started-authTime)));response.end(body);};
@@ -57,22 +58,20 @@ export async function privateHandler(request,response,route,{configReader=cloudC
       throw new CloudError(428,'Connect Garmin in Account to finish setting up your record.');
     if(route==='goals'&&['GET','POST'].includes(request.method)){const goals=new CloudGoals(api);send(200,request.method==='GET'?await goals.snapshot():await goals.save(JSON.parse((await readBody(request,8192)).toString())));return;}
     if(route==='zones'&&['GET','POST'].includes(request.method)){const zones=new CloudZones(api);send(200,request.method==='GET'?await zones.snapshot():await zones.save(JSON.parse((await readBody(request,8192)).toString())));return;}
-    if(route==='weight-ai'&&['GET','POST'].includes(request.method)){const engine=new WeightIntelligence(api,{env});send(200,request.method==='GET'?await engine.status():await engine.generate());return;}
-    if(route==='weight-ai-consent'&&request.method==='POST'){const body=JSON.parse((await readBody(request,4096)).toString());send(200,await new WeightIntelligence(api,{env}).setPreference(body.enabled));return;}
-    if(route==='ai-consent'){
-      if(request.method==='GET'){send(200,await aiPreference(api,TRAINING_DISCLOSURE));return;}
-      if(request.method==='POST'){
+    if(['weight-ai','weight-ai-consent','ai-consent','ai-review'].includes(route)&&['GET','POST'].includes(request.method)){
+      const kind=route.startsWith('weight-')?'weight':'training';
+      const engine=kind==='weight'?new WeightIntelligence(api,{env}):new TrainingIntelligence(api,library,{env,wholeTraining:true,durable:true});
+      const analysis=new RecordedAnalysis(api,kind,()=>engine.context(),{env,fetcher:analysisFetcher});
+      const params=new URL(request.url,'https://app.invalid').searchParams;
+      if(route.endsWith('-consent')){
+        send(200,request.method==='GET'?await analysis.preference():await analysis.setPreference(JSON.parse((await readBody(request,4096)).toString())));
+      }else if(request.method==='POST'&&params.get('enrich')==='1'){
         const body=JSON.parse((await readBody(request,4096)).toString());
-        if(body.enabled===true&&body.disclosureVersion!==TRAINING_DISCLOSURE)throw new CloudError(409,'Reload Training and review the current Gemini sharing notice.');
-        send(200,await setAiPreference(api,body.enabled,TRAINING_DISCLOSURE));return;
+        send(200,await analysis.enhance(body.evidenceHash));
+      }else{
+        const state=await analysis.status({summary:params.get('view')==='job',settings:params.get('view')==='settings'});
+        send(200,kind==='weight'&&request.method==='POST'?{...state.review,canEnhance:state.canEnhance}:state);
       }
-    }
-    if(route==='ai-review'&&['GET','POST'].includes(request.method)){
-      const intelligence=new TrainingIntelligence(api,library,{env,wholeTraining:true,durable:true});
-      if(request.method==='GET'){
-        const params=new URL(request.url,'https://app.invalid').searchParams;
-        send(200,await intelligence.status({summary:params.get('view')==='job',settings:params.get('view')==='settings'}));
-      }else{const next=await intelligence.enqueue();send(next.job?202:200,next);}
       return;
     }
     if(route==='password'&&request.method==='POST'){

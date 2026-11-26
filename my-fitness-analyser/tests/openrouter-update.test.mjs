@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+import { privateHandler } from '../cloud/handler.mjs';
+import { localDay } from '../cloud/journal.mjs';
+import { syntheticCoachingFixture } from '../scripts/synthetic-coaching.mjs';
+
+const owner = '11111111-1111-4111-8111-111111111111';
+const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intelligence.sql',
+  '20261110_goals_and_model_routes.sql', '20261111_coaching_recovery.sql', '20261112_whole_training_disclosure.sql',
+  '20261112120000_gemini_key_rotation.sql', '20261113190000_durable_training_jobs.sql',
+  '20261113210000_training_default_gemini.sql', '20261114120000_remove_weight_insight_caps.sql',
+  '20261118120000_analysis_model_fallbacks.sql', '20261119120000_training_recovery_consent.sql',
+  '20261127120000_openrouter_analysis.sql'];
+
+test('Update Analysis serves a recorded brief immediately, enriches once, and stays usable on quota failure', async () => {
+  const live = process.env.FITNESS_LIVE_OPENROUTER === '1';
+  if (live) assert.ok(process.env.OPENROUTER_API_KEY, 'Configure the live key');
+  const keys = [live ? process.env.OPENROUTER_API_KEY : 'fixture-key', ...Array.from({ length: 9 }, (_, i) => 'fixture-key-' + (i + 2))];
+  const env = { FITNESS_CLOUD_ENABLED: '1', ...Object.fromEntries(keys.map((key, i) => ['OPENROUTER_API_KEY' + (i ? '_' + (i + 1) : ''), key])) };
+  const db = new PGlite();
+  const config = { owner, origin: 'https://fitness.example.test' };
+  const library = syntheticCoachingFixture({ anchor: localDay(), recoveryEvery: 4 });
+  let requests = 0, quota = false;
+  const rpcFields = {
+    set_ai_preference: ['allow_analysis', 'disclosure'],
+    claim_openrouter_analysis: ['analysis_kind', 'target_key', 'consent_version'],
+    finish_openrouter_analysis: ['analysis_kind', 'target_key', 'consent_version', 'lease_id', 'selection']
+  };
+  const api = {
+    config,
+    request: async path => {
+      assert.equal(path, '/rest/v1/rpc/journal_snapshot');
+      return Response.json({ timezone: 'Australia/Sydney', revision: 0, weights: [], sessions: [], imports: [] });
+    },
+    json: async (path, options) => {
+      if (path.startsWith('/rest/v1/rpc/')) {
+        const name = path.split('/').at(-1), fields = rpcFields[name];
+        const args = fields.map(field => options.body[field]);
+        return (await db.query(`select public.${name}(${args.map((_, i) => '$' + (i + 1)).join(',')}) as value`, args)).rows[0].value;
+      }
+      if (path.startsWith('/rest/v1/ai_preferences?')) return (await db.query('select enabled,disclosure_version,revision from ai_preferences')).rows;
+      if (path.startsWith('/rest/v1/fitness_profiles?')) return [{ timezone: 'Australia/Sydney' }];
+      return [];
+    }
+  };
+  const analysisFetcher = async (url, options) => {
+    if (url.endsWith('/endpoints')) return live ? fetch(url, options) : Response.json({ data: { endpoints: [{
+      tag: 'baidu', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning']
+    }] } });
+    const slot = requests++;
+    assert.equal(options.headers.authorization, 'Bearer ' + keys[slot]);
+    const request = JSON.parse(options.body);
+    assert.equal(request.model, 'baidu/ernie-5.5-flash-preview:free');
+    assert.deepEqual(request.provider.max_price, { prompt: 0, completion: 0, request: 0 });
+    assert.doesNotMatch(JSON.stringify(request), /garminRecovery|coordinates|2026-\d\d-\d\d/);
+    if (quota) return Response.json({ error: { message: 'Rate limited' } }, { status: 429 });
+    if (live) return fetch(url, options);
+    return Response.json({ provider: 'Baidu', model: request.model, usage: { cost: 0 }, choices: [{
+      finish_reason: 'stop', message: { content: '{"observation":"recoveryCoverage","action":"inspectCoverage"}' }
+    }] });
+  };
+  const route = async (name, { method = 'GET', body, enrich = false } = {}) => {
+    const response = { setHeader() {}, end(value) { this.body = JSON.parse(value); } };
+    await privateHandler({ method, body, url: '/api/private?route=' + name + (enrich ? '&enrich=1' : ''),
+      headers: { origin: config.origin } }, response, name,
+    { env, configReader: () => config, auth: async () => api, libraryFactory: () => ({ read: async () => library }), analysisFetcher });
+    assert.equal(response.statusCode, 200, JSON.stringify(response.body));
+    return response.body;
+  };
+  const asOwner = () => db.exec(`set role authenticated;select set_config('request.jwt.claim.sub','${owner}',false)`);
+  try {
+    await db.exec(`create role authenticated;create role anon;create schema auth;
+      create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+      grant usage on schema auth to authenticated,anon;
+      create table fitness_owners(owner_id uuid primary key);insert into fitness_owners values('${owner}');`);
+    for (const file of migrations) await db.exec(await readFile(new URL('../supabase/migrations/' + file, import.meta.url), 'utf8'));
+    await asOwner();
+    const initial = await route('ai-review', { method: 'POST' });
+    assert.ok(initial.review.report.verdict);
+    assert.equal(initial.canEnhance, false);
+    await route('ai-consent', { method: 'POST', body: { enabled: true, disclosureVersion: 'openrouter-training-v1' } });
+    const updated = await route('ai-review', { method: 'POST' });
+    assert.equal(updated.review.fallback, 'recorded');
+    assert.equal(updated.canEnhance, true);
+    assert.equal(requests, 0);
+    const body = { evidenceHash: updated.review.report.evidenceHash };
+    const added = await route('ai-review', { method: 'POST', enrich: true, body });
+    assert.equal(added?.enrichment.observation, 'recoveryCoverage');
+    assert.equal((await route('ai-review', { method: 'POST', enrich: true, body })).enrichment.observation, 'recoveryCoverage');
+    assert.equal(requests, 1);
+    await db.exec("reset role; update openrouter_analysis_cache set choice=null,attempted_at=now()-interval '10 minutes'");
+    await asOwner();
+    quota = true;
+    assert.equal(await route('ai-review', { method: 'POST', enrich: true, body }), null);
+    assert.equal((await route('ai-review', { method: 'POST' })).review.report.evidenceHash, body.evidenceHash);
+    assert.equal(requests, 2);
+    for (let i = 2; i <= 10; i++) {
+      await db.exec("reset role; update openrouter_analysis_cache set attempted_at=now()-interval '10 minutes'");
+      await asOwner();
+      const routeKey = await api.json('/rest/v1/rpc/claim_openrouter_analysis', { body: {
+        analysis_kind: 'training', consent_version: 1, target_key: i.toString(16).padStart(64,'0')
+      } });
+      assert.equal(routeKey.slot % keys.length, i % keys.length);
+    }
+    await db.query("select set_ai_preference(false,'openrouter-training-v1')");
+    const weight = await route('weight-ai', { method: 'POST' });
+    assert.equal(weight.report.focus, 'coverage');
+    assert.equal(weight.canEnhance, false);
+
+    // Exercise the real client action against the same private handler.
+    const originals = { fetch: globalThis.fetch, location: globalThis.location, addEventListener: globalThis.addEventListener };
+    try {
+      globalThis.location = { origin: config.origin };
+      globalThis.addEventListener = () => {};
+      let refreshed;
+      const didRender = new Promise(resolve => { refreshed = resolve; });
+      globalThis.fetch = async (url, options) => {
+        const value = await route('ai-review', { method: options.method });
+        return Response.json(value);
+      };
+      let click;
+      const root = {
+        classList: { add() {} }, isConnected: true,
+        set innerHTML(markup) {
+          if (markup.includes('Your coaching brief is up to date.')) refreshed(markup);
+        },
+        querySelectorAll: () => [{ dataset: { ai: 'generate' }, addEventListener: (_, callback) => { click = callback; } }]
+      };
+      const { mountCoaching } = await import('../prototypes/coaching.js');
+      await mountCoaching(root);
+      assert.equal(typeof click, 'function');
+      click();
+      const markup = await Promise.race([didRender, new Promise((_, reject) => {
+        const timer = setTimeout(() => reject(new Error('The Update Analysis button did not render a refreshed report')), 5000);
+        timer.unref();
+      })]);
+      assert.match(markup, /Your coaching brief is up to date.*?<\/p>/s);
+      assert.match(markup, /Supporting evidence/);
+      assert.equal(requests, 2);
+    } finally {
+      Object.assign(globalThis, originals);
+    }
+  } finally {
+    await db.close();
+  }
+});

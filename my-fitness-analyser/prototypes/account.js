@@ -69,7 +69,7 @@ const accountMarkup = `
     <div class="ac-group-body">
       <section id="ai-settings" tabindex="-1" aria-label="Training analysis preferences"></section>
       <section class="ac-setting">
-        <h3>Weight analysis</h3><p>Weight analysis has its own Gemini sharing choice.</p>
+        <h3>Weight analysis</h3><p>Manage OpenRouter sharing for weight insights in Journal.</p>
         <a class="text-button" href="/journal#weight-insight">Manage weight analysis in Journal ${chevron}</a>
       </section>
       <section class="ac-setting">

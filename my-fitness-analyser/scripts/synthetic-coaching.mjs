@@ -1,8 +1,10 @@
 import {syntheticHistory} from '../prototypes/training-data.mjs';
 import {coachingEvidence} from '../analysis/coaching-evidence.mjs';
 
-export function syntheticCoaching({runLimit=10,recoveryEvery=1,includeRecovery=true}={}){
- const anchor='2026-11-07',activities=syntheticHistory().slice(0,runLimit).map(a=>({...a,synthetic:false,source:'Garmin Connect'}));
+export function syntheticCoachingFixture({anchor='2026-11-07',runLimit=10,recoveryEvery=1}={}){
+ const offset=Date.parse(anchor)-Date.parse('2026-11-07');
+ const activities=syntheticHistory().slice(0,runLimit).map(a=>({...a,synthetic:false,source:'Garmin Connect',
+  date:new Date(Date.parse(a.date)+offset).toISOString().slice(0,10)}));
  const recovery=Object.fromEntries(['sleep','hrv','wellness'].map(domain=>{
   const days=Object.fromEntries(Array.from({length:28},(_,i)=>{
    const date=new Date(Date.parse(anchor)-i*86400000).toISOString().slice(0,10);
@@ -15,6 +17,11 @@ export function syntheticCoaching({runLimit=10,recoveryEvery=1,includeRecovery=t
   }).filter((_,i)=>i%8!==7&&i%recoveryEvery===0));
   return [domain,{state:'fetched',through:anchor,days}];
  }));
- return coachingEvidence({activities:Object.fromEntries(activities.map(a=>[a.id,a])),feedback:{},garminRecovery:recovery},
+ return {activities:Object.fromEntries(activities.map(a=>[a.id,a])),feedback:{},garminRecovery:recovery};
+}
+
+export function syntheticCoaching({runLimit=10,recoveryEvery=1,includeRecovery=true}={}){
+ const anchor='2026-11-07';
+ return coachingEvidence(syntheticCoachingFixture({anchor,runLimit,recoveryEvery}),
   {anchor,strengthEntries:[{date_key:'2026-11-05',focus:'Legs',minutes:40}],includeRecovery});
 }
