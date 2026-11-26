@@ -134,3 +134,60 @@ reported. Four requests returned HTTP 400 for the unsupported grammar
 constraint before the schema was adjusted. The quality results support
 shortlist selection as an experiment and leave the hosted provider
 configuration in place.
+
+## OpenRouter and xAI follow-up, 27 November 2026
+
+The local xAI inference key was recognized, but the language-models API
+returned HTTP 403 because the team had no credits or licences. No credit
+was purchased. OpenRouter authenticated with a 50-request free daily quota.
+The live test uses synthetic Training and Weight evidence only.
+
+```powershell
+node --env-file=.env scripts/probe-openrouter.mjs baidu/ernie-5.5-flash-preview:free select
+node --env-file=.env scripts/probe-openrouter.mjs nvidia/nemotron-3.5-super-vl:free select
+node --env-file=.env scripts/probe-openrouter.mjs baidu/ernie-5.5-flash-preview:free full '^(training-(normal|patchy-recovery)|weight-(isolated-rise|stale))$' synthetic low
+```
+
+The probe checks the actual model catalog and endpoint before any generation.
+Each route must have an explicit `:free` model ID, structured-output support
+and zero listed prices. It pins the provider, requests zero maximum prompt,
+completion and request prices, disables fallback, and checks the response for
+zero cost. The synthetic benchmark uses a 20-second selection budget and a
+40-second full-report budget. Provider responses pass through the app's schema
+and evidence checks.
+
+| Route and task | Expected result | Timing of passing calls |
+| --- | ---: | ---: |
+| OpenRouter ERNIE 5.5 Flash Preview, selection with low reasoning | 8/8 | Median 2.72 s, range 1.47–3.78 s |
+| OpenRouter ERNIE 5.5 Flash Preview, default selection | 7/8 | One completion hit its token cap |
+| OpenRouter NVIDIA Nemotron 3.5 Super VL, default selection | 7/8 | Median 7.52 s, range 3.01–16.11 s |
+| OpenRouter Liquid LFM 3 1.7B, default selection | 1/4 | Three completions hit their token cap |
+| Cloudflare GPT-OSS 120B, low-reasoning control | 3/4 | Four valid responses in 1.48–4.67 s, one chose a different finding |
+| OpenRouter ERNIE and NVIDIA, full reports across reasoning settings | 0/18 | Truncated replies, evidence rejections, a timeout or a provider rejection |
+
+OpenRouter's free router produced a valid smoke response, but direct Ant
+Digital and Particle inference requests encountered upstream rate limits.
+Baidu refused to disable reasoning on its free endpoint. At low effort,
+three completed full-report requests still ran through the output token
+budget, while a fourth returned HTTP 429. The OpenRouter account showed
+39 of 50 free requests used and zero billed usage after the trial.
+
+The initial strict-retention test found no eligible endpoint for four
+structured-output chat models. The two free entries in the ZDR endpoint list
+were Perplexity decision models, and both rejected Chat Completions. The owner
+said zero data retention is optional for their data. The benchmark still sent
+only generated fixtures.
+
+The migration proposal is to make recorded reports the immediate Training and
+Weight result, and remove Gemini from analysis. An optional provider can
+select or enrich an observation asynchronously within a shared deadline.
+ERNIE 5.5 Flash Preview with low reasoning is the first candidate for the
+validated selector. Keep NVIDIA available for retesting as free endpoints
+change. This fixture set shows that the selector can return the intended
+result and does not establish production uptime or a benefit over the
+recorded selector's own ranking.
+Discovery should refresh the catalog off the request path and exclude
+disappeared or newly priced routes immediately. Candidate models should earn
+promotion with synthetic validation and recent latency and completion scores.
+An empty allowlist, failed call or exhausted quota leaves a usable recorded
+report. There is no production routing change in this follow-up.
