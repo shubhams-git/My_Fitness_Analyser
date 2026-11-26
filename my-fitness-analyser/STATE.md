@@ -8,16 +8,15 @@ view and validates it before display. The last successful brief stays
 available for matching evidence after a failed refresh. The panel shows
 provider usage, failure causes and indeterminate track progress.
 
-A read-only comparison used the owner's existing Supabase running library.
-NVIDIA Nemotron 3.5 Super VL returned validated, zero-cost coaching in 89 s
-and 32 s. The second run rendered the live verdict and request details in
-Chromium at phone width.
-ERNIE hit an OpenRouter daily limit, while Ling, Particle and both Gemma
-variants were limited upstream. Training now uses the verified NVIDIA route
-with a 150 s window and distinguishes daily limits from provider throttling.
+Training uses NVIDIA Nemotron 3.5 Super VL first, then Particle-1 and ERNIE.
+Free endpoint eligibility is refreshed at runtime. The global database
+sequence advances for every provider attempt across members. A daily quota
+rejection advances to the next key for the same model. Attempts have up to
+150 seconds each within a 255-second overall provider budget.
 
-Next action: release the Training migration and application together. Members
-will need to approve the updated Training sharing notice.
+Use the OpenRouter model review commands to identify and benchmark current
+free routes. Members must approve the new Training sharing notice before
+requesting coaching.
 
 ## Implemented
 

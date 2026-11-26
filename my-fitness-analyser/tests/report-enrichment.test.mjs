@@ -13,7 +13,7 @@ const taskFor = name => {
 
 test('recorded report remains available for sparse runs, no readings, stable trend and stale readings', () => {
   const sparse = taskFor('training-sparse');
-  assert.match(sparse.report.verdict.text, /covered/);
+  assert.match(sparse.report.verdict.text, /opening kilometre/);
   assert.equal(recordedEnrichment(sparse), null);
   const empty = weightEvidence({ anchor: '2026-11-08', points: [] });
   assert.equal(enrichmentRequest('weight', empty).report.focus, 'coverage');

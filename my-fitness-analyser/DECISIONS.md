@@ -1,5 +1,11 @@
 # Decision register
 
+D59 - Resilient Training coaching routes, 27 November 2026. Use NVIDIA,
+Particle and ERNIE in that order. Recheck availability, structured outputs
+and zero pricing before sending evidence. Retry daily quota errors on
+another globally reserved key. Require report quality checks and a recorded
+source before promoting a new model.
+
 D58 - Generate Training coaching with the verified NVIDIA free route, 27 November 2026.
 Use Nemotron 3.5 Super VL for Training after a validated response from the
 owner's stored runs. Allow 150 seconds and distinguish daily OpenRouter limits

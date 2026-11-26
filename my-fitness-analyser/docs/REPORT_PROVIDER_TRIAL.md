@@ -227,3 +227,47 @@ Remove-Item Env:FITNESS_LIVE_OPENROUTER
 The optional live form uses one completion request with generated Training
 data. The test covers the private routes, consent and cache migration,
 ten-slot rotation, fresh report rendering and a simulated OpenRouter 429.
+
+## Maintain the Training model list
+
+Training tries NVIDIA Nemotron 3.5 Super VL, Particle-1 and ERNIE in that
+order. Each provider attempt can run for 150 seconds within a 255-second
+provider budget. A daily quota rejection tries the same model with the next
+configured key. Provider throttling, invalid output and model failure move
+to the next model. A shared Supabase sequence rotates attempt slots across
+members and deployments. The app keeps the latest matching validated report
+when all attempts fail.
+
+Each route has a pinned provider and a five-minute endpoint eligibility
+cache. Routes with missing endpoints, nonzero pricing, or unsupported
+structured outputs are skipped. Requests also set a zero-price cap. A
+completion that reports a missing route invalidates its eligibility for the
+cache window.
+
+Refresh the candidate list with public metadata only:
+
+```powershell
+node scripts/review-openrouter-coaching.mjs
+```
+
+Use this command only with the configured owner's authorization. It loads
+one owner's stored running library through read-only Supabase access and
+passes the same bounded evidence and output checks used in Training:
+
+```powershell
+node --env-file=.env scripts/review-openrouter-coaching.mjs --benchmark-owner --start-slot=3
+```
+
+To evaluate a new route, append the returned values as
+`--model=… --provider=… "--provider-name=…"`. The optional
+`--show-brief` prints coaching prose and cited measurements for a private
+review. Keep that output out of Git and CI logs.
+
+Benchmark on different configured keys and across more than one time window.
+A candidate must return an attributable zero-cost response, usable citations,
+a defensible conclusion and a distinct actionable cue. Review how the
+provider may use the data before adding its route to `trainingRoutes`.
+Order the verified routes by repeatability, coaching quality and latency.
+Run the routing regression tests before promotion. Missing routes stop
+receiving training evidence automatically. New routes require explicit
+promotion after review.

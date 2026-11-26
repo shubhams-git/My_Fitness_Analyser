@@ -43,3 +43,6 @@
 .ai-brewing{display:grid;grid-template-columns:1fr auto;align-items:baseline;column-gap:12px}
 .ai-track{grid-column:1/-1}
 .ai-elapsed{color:var(--color-muted);font-size:.75rem;font-variant-numeric:tabular-nums}
+
+.ai-attempts{padding-inline-start:1.25rem;color:var(--color-muted);font-size:.8rem;line-height:1.5;overflow-wrap:anywhere}
+.ai-attempts li+li{margin-top:8px}

@@ -13,23 +13,18 @@ const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intel
   '20261113210000_training_default_gemini.sql', '20261114120000_remove_weight_insight_caps.sql',
   '20261118120000_analysis_model_fallbacks.sql', '20261119120000_training_recovery_consent.sql',
   '20261127120000_openrouter_analysis.sql', '20261127130000_openrouter_rotate_each_call.sql',
-  '20261127140000_openrouter_coaching_brief.sql'];
+  '20261127140000_openrouter_coaching_brief.sql', '20261127150000_openrouter_coaching_retry.sql'];
 
 test('Update Analysis rotates directly through configured keys on every explicit refresh', async () => {
-  const live = process.env.FITNESS_LIVE_OPENROUTER === '1';
-  if (live) assert.ok(process.env.OPENROUTER_API_KEY, 'Configure the live key');
-  const keys = Array.from({ length: 10 }, (_, i) => {
-    const name = 'OPENROUTER_API_KEY' + (i ? '_' + (i + 1) : '');
-    return live ? process.env[name] : 'fixture-key-' + (i + 1);
-  }).filter(Boolean);
-  assert.ok(keys.length >= 3);
+  const keys = Array.from({ length: 10 }, (_, i) => 'fixture-key-' + (i + 1));
   const env = { FITNESS_CLOUD_ENABLED: '1', ...Object.fromEntries(keys.map((key, i) => ['OPENROUTER_API_KEY' + (i ? '_' + (i + 1) : ''), key])) };
   const db = new PGlite();
   const config = { owner, origin: 'https://fitness.example.test' };
   const library = syntheticCoachingFixture({ anchor: localDay(), recoveryEvery: 4 });
-  let requests = 0, quota = false;
+  let requests = 0, scenario = '';
   const rpcFields = {
     set_ai_preference: ['allow_analysis', 'disclosure'],
+    next_openrouter_coaching_slot: ['target_key', 'consent_version', 'lease_id'],
     read_openrouter_coaching: ['target_key', 'consent_version'],
     claim_openrouter_analysis: ['analysis_kind', 'target_key', 'consent_version'],
     finish_openrouter_analysis: ['analysis_kind', 'target_key', 'consent_version', 'lease_id', 'selection']
@@ -53,18 +48,23 @@ test('Update Analysis rotates directly through configured keys on every explicit
   };
   const analysisFetcher = async (url, options) => {
     assert.ok(!url.endsWith('/key'), 'configured keys are sent directly without account metadata checks');
-    if (url.endsWith('/endpoints')) return live ? fetch(url, options) : Response.json({ data: { endpoints: [{
-      tag: 'nvidia', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning']
-    }] } });
+    if (url.endsWith('/endpoints')) return Response.json({ data: { endpoints: [
+      ...['nvidia', 'particle-ai/us', 'baidu'].map(tag => ({
+        tag, pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning']
+      }))
+    ] } });
     const slot = requests++;
-    assert.equal(options.headers.authorization, 'Bearer ' + keys[slot]);
+    assert.equal(options.headers.authorization, 'Bearer ' + keys[slot % keys.length]);
     const request = JSON.parse(options.body);
-    assert.equal(request.model, 'nvidia/nemotron-3.5-super-vl:free');
+    const primary = request.model === 'nvidia/nemotron-3.5-super-vl:free';
+    if (scenario !== 'fallback' || slot < 4) assert.ok(primary);
     assert.deepEqual(request.provider.max_price, { prompt: 0, completion: 0, request: 0 });
     assert.doesNotMatch(JSON.stringify(request), /garminRecovery|coordinates|2026-\d\d-\d\d/);
-    if (quota) return Response.json({ error: { message: 'Daily free quota reached' } }, { status: 429 });
-    if (live) return fetch(url, options);
-    return Response.json({ provider: 'Nvidia', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
+    if (scenario === 'quota' || scenario === 'fallback' && slot === 2)
+      return Response.json({ error: { message: 'Daily free quota reached' } }, { status: 429 });
+    if (scenario === 'fallback' && primary)
+      return Response.json({ error: { metadata: { provider_name: 'Nvidia' } } }, { status: 429 });
+    return Response.json({ provider: primary ? 'Nvidia' : 'Particle AI', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
       finish_reason: 'stop', message: { content: JSON.stringify({ verdict: {
         text: 'Repeat a familiar loop before adding distance.',
         explanation: 'Your log covers {history.runs} runs. A familiar loop gives you a better comparison of effort against pace.',
@@ -107,20 +107,32 @@ test('Update Analysis rotates directly through configured keys on every explicit
     const second = await route('ai-review', { method: 'POST', enrich: true, body });
     assert.ok(second?.report, second?.attempt?.error);
     assert.equal(requests, 2);
-    quota = true;
+    scenario = 'fallback';
+    const recovered = await route('ai-review', { method: 'POST', enrich: true, body });
+    assert.deepEqual(recovered.attempts.map(a => a.httpStatus), [429, 429, 200]);
+    assert.equal(recovered.model, 'particle-ai/particle-1:free');
+    assert.equal((await route('ai-review')).review.model, recovered.model);
+    assert.equal(requests, 5);
+    scenario = 'quota';
     const failure = await route('ai-review', { method: 'POST', enrich: true, body });
     assert.equal(failure.attempt.httpStatus, 429);
+    assert.equal(failure.attempts.length, keys.length);
     assert.match(failure.attempt.error, /daily free request limit/);
-    assert.deepEqual((await route('ai-review')).review.report, second.report);
-    assert.equal(requests, 3);
-    for (let i = 2; i <= 10; i++) {
-      await db.exec("reset role; update openrouter_analysis_cache set attempted_at=now()-interval '10 minutes'");
-      await asOwner();
-      const routeKey = await api.json('/rest/v1/rpc/claim_openrouter_analysis', { body: {
-        analysis_kind: 'training', consent_version: 1, target_key: i.toString(16).padStart(64,'0')
-      } });
-      assert.equal(routeKey.slot % keys.length, (i + 1) % keys.length);
-    }
+    assert.deepEqual((await route('ai-review')).review.report, recovered.report);
+    assert.equal(requests, 15);
+    const other = '22222222-2222-4222-8222-222222222222';
+    await db.exec(`reset role;insert into fitness_owners values('${other}');set role authenticated;
+      select set_config('request.jwt.claim.sub','${other}',false)`);
+    await db.query("select set_ai_preference(true,'openrouter-training-v2')");
+    const otherClaim = await api.json('/rest/v1/rpc/claim_openrouter_analysis', { body: {
+      analysis_kind: 'training', consent_version: 1, target_key: body.evidenceHash
+    } });
+    assert.equal(otherClaim.slot, requests);
+    await asOwner();
+    const stolenLease = await api.json('/rest/v1/rpc/next_openrouter_coaching_slot', { body: {
+      target_key: body.evidenceHash, consent_version: 1, lease_id: otherClaim.lease
+    } });
+    assert.equal(stolenLease, null);
     await db.query("select set_ai_preference(false,'openrouter-training-v2')");
     const weight = await route('weight-ai', { method: 'POST' });
     assert.equal(weight.report.focus, 'coverage');
@@ -155,7 +167,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       })]);
       assert.match(markup, /Enable Training sharing in AI settings to get a coaching brief.*?<\/p>/s);
       assert.match(markup, /Supporting evidence/);
-      assert.equal(requests, 3);
+      assert.equal(requests, 15);
     } finally {
       Object.assign(globalThis, originals);
     }

@@ -46,7 +46,7 @@ export function coachingContent(review){
   </details>`:''}
   ${charts.map(comparison).join('')}
   ${enrichment?`<div class="ai-knowledge"><h4>Additional context</h4><p>${prose(enrichment.explanation)}</p><p>${prose(enrichment.nextCheck)}</p>${proof(enrichment.factIds,'Additional context')}<p>${esc(enrichment.worthKnowing)}</p></div>`:''}
-  <p class="ai-fine ai-credit">Updated ${esc(new Date(review.generatedAt).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}))} · ${review.model?'Run record · OpenRouter selection':'Run record'}</p>`;
+  <p class="ai-fine ai-credit">Updated ${esc(new Date(review.generatedAt).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}))} · ${review.model?'OpenRouter coaching':'Run record'}</p>`;
 }
 
 
@@ -54,7 +54,7 @@ const trackCalls = ['Lacing up the run log…', 'Checking the splits against you
  'Following the effort through the finish…', 'Looking for the cue that matters next…'];
 const tokenCount = value => Number.isSafeInteger(value) ? value.toLocaleString('en-AU') : 'Unavailable';
 
-function attemptDetails(attempt){
+function attemptDetails(attempt, attempts){
  if(!attempt?.model)return '';
  const rows=[
   ['Model',attempt.model],
@@ -66,7 +66,9 @@ function attemptDetails(attempt){
   ...(attempt.httpStatus?[['HTTP status',attempt.httpStatus]]:[])
  ];
  return `<details class="ai-evidence ai-request"><summary>API request details</summary><dl class="ai-proof">
-  ${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></details>`;
+  ${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+  ${attempts?.length>1?`<ol class="ai-attempts">${attempts.map(entry=>
+    `<li>${esc(entry.model)} · ${esc(entry.error || 'Valid brief')}</li>`).join('')}</ol>`:''}</details>`;
 }
 
 export async function mountCoaching(root,{settings=false,signal}={}){
@@ -81,13 +83,13 @@ export async function mountCoaching(root,{settings=false,signal}={}){
   const {review,consent}=state,enabled=consent?.enabled===true;
   root.innerHTML=`<div class="ai-header"><${heading}>${title}</${heading}><span class="ai-status">${settings?(enabled?'Sharing on':'Sharing off'):review?.model?'OpenRouter coach':'Run record'}</span></div>
   ${settings?`<details class="ai-sharing" open><summary>What is shared with OpenRouter?</summary>
-    <p>Training coaching shares summaries of recent runs and splits, structured check-ins, training volume, workout summaries, active goals and zones, and available recovery measurements with OpenRouter and its model provider. Names, GPS routes and notes stay private.</p>
+    <p>Training coaching shares summaries of recent runs and splits, structured check-ins, training volume, workout summaries, active goals and zones, and available recovery measurements with OpenRouter and the model providers used for the brief. Names, GPS routes and notes stay private.</p>
     <p>Turning sharing off stops future requests. Your coaching brief is still available.</p></details>
     <button class="secondary-button" data-ai="sharing" type="button">${enabled?'Turn AI sharing off':'Allow OpenRouter sharing'}</button>`:coachingContent(review)+`<div class="ai-actions"><button class="primary-button" data-ai="generate" type="button">${busy?'Updating analysis…':'Update analysis'}</button><a class="text-button" href="/account#ai-settings">AI settings</a></div>`}
   <p class="ai-message" role="status">${esc(message)}</p>
   ${busy&&!settings?`<div class="ai-brewing"><div class="ai-track" role="progressbar" aria-label="Preparing coaching analysis"></div>
    <p data-ai-lap>${trackCalls[lap]}</p><span class="ai-elapsed" data-ai-elapsed aria-hidden="true">0 s</span></div>`:''}
-  ${!settings&&!busy?attemptDetails(review?.attempt):''}`;
+  ${!settings&&!busy?attemptDetails(review?.attempt,review?.attempts):''}`;
   root.querySelectorAll('[data-ai]').forEach(button=>{button.disabled=busy;button.addEventListener('click',()=>void act(button.dataset.ai));});
  }
  async function load(){const token=++request,next=await privateJson(url+(settings?'&view=settings':''));if(active(token)){state=next;render();}}
@@ -125,7 +127,7 @@ export async function mountCoaching(root,{settings=false,signal}={}){
      state={...state,review:{...state.review,...addition}};
      message='Coaching brief ready.';
     }else{
-     state={...state,review:{...state.review,attempt:addition?.attempt}};
+     state={...state,review:{...state.review,attempt:addition?.attempt,attempts:addition?.attempts}};
      message=addition?.attempt?.error||'The coaching response was unavailable. Update analysis to try again.';
     }
    }
