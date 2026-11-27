@@ -1,4 +1,4 @@
-import { decisionPrompt, decisionReport, coachingResponseSchema, providerEvidence, recordedDecision, validateDecision } from '../analysis/coaching-decision.mjs';
+import { decisionPrompt, decisionReport, coachingResponseSchema, normalizeDecisionDraft, providerEvidence, recordedDecision, salvageDecisionFindings, validateDecision } from '../analysis/coaching-decision.mjs';
 import { createHash } from 'node:crypto';
 import { assembleEnrichment, enrichmentRequest, ENRICHMENT_INSTRUCTIONS, ENRICHMENT_VERSION, recordedEnrichment } from '../analysis/report-enrichment.mjs';
 import { OPENROUTER_DISCLOSURE } from '../prototypes/analysis-consent.js';
@@ -157,7 +157,15 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
         rejectedDraft = typeof draft === 'string' && draft.length <= 12000 ? draft : undefined;
         try { decoded = JSON.parse(draft); }
         catch { throw new Error('Return a single valid JSON object.'); }
-        const decision = validateDecision(decoded, facts, pack.content.coachingDecision);
+        const normalized = normalizeDecisionDraft(decoded, facts);
+        let decision;
+        try { decision = validateDecision(normalized, facts, pack.content.coachingDecision); }
+        catch (error) {
+          if (index === 0) throw error;
+          decision = salvageDecisionFindings(normalized, facts, pack.content.coachingDecision);
+          if (!decision) throw error;
+          attempt.omittedFindings = normalized.findings.length - decision.findings.length;
+        }
         attempt.elapsedMs = Math.round(performance.now() - started);
         return { attempt, decision, report: decisionReport(decision, pack.hash) };
       } catch (error) {
@@ -194,7 +202,7 @@ export class RecordedAnalysis {
     return this.api.json('/rest/v1/rpc/' + rpc, { method: 'POST', body: { allow_analysis: enabled, disclosure: this.disclosure } });
   }
   fingerprint(hash) {
-    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v4' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
+    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v6' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
   }
   async status({ settings = false, summary = false } = {}) {
     const consent = await this.preference().catch(() => ({ enabled: null, revision: 0, disclosureVersion: this.disclosure }));

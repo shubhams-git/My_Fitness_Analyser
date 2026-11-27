@@ -1,4 +1,6 @@
 import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
+import { isIPv4 } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +23,12 @@ for (const file of ['.env', '.env.garmin-production']) {
 
 const port = Number(process.argv[2] ?? 8787);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Use a port from 1 to 65535.');
-const origin = 'http://127.0.0.1:' + port;
+const host = process.env.PLAYGROUND_LAN_IP || '127.0.0.1';
+const lan = host !== '127.0.0.1';
+if (lan && (!isIPv4(host) || !/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(host)))
+  throw new Error('Use a private LAN IPv4 address.');
+const tls = lan ? { key: readFileSync(process.env.PLAYGROUND_TLS_KEY), cert: readFileSync(process.env.PLAYGROUND_TLS_CERT) } : null;
+const origin = (lan ? 'https://' : 'http://') + host + ':' + port;
 const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
 const localConfig = () => ({ ...cloudConfig(), origin, memberAccounts: true });
 const keys = new Map();
@@ -384,7 +391,7 @@ function showResult(report) {
   let data;
   try { data = JSON.parse(last.raw); } catch { /* A route can fail before sending. */ }
   const route = [data?.model ?? last.model, data?.provider ?? last.provider, last.httpStatus && 'HTTP ' + last.httpStatus,
-    last.elapsedMs != null && last.elapsedMs + ' ms'].filter(Boolean).join(' Â· ');
+    last.elapsedMs != null && last.elapsedMs + ' ms'].filter(Boolean).join(' · ');
   status.className = last.error ? 'error' : 'muted';
   status.textContent = route;
   if (last.error) add(result, 'p', last.error).className = 'error';
@@ -412,7 +419,7 @@ function showResult(report) {
   for (const attempt of report.attempts) {
     const details = add(result, 'details', '');
     const summary = [attempt.key, attempt.httpStatus ? 'HTTP ' + attempt.httpStatus : 'No completion response',
-      attempt.elapsedMs != null && attempt.elapsedMs + ' ms'].filter(Boolean).join(' Â· ');
+      attempt.elapsedMs != null && attempt.elapsedMs + ' ms'].filter(Boolean).join(' · ');
     add(details, 'summary', summary);
     if (attempt.error) add(details, 'p', attempt.error);
     for (const [index, request] of attempt.requests.entries()) {
@@ -471,8 +478,8 @@ function reply(response, status, data, type = 'application/json') {
   response.end(type === 'application/json' ? JSON.stringify(data) : data);
 }
 
-createServer(async (request, response) => {
-  if (request.headers.host !== '127.0.0.1:' + port) return reply(response, 403, { error: 'Use ' + origin });
+async function handleRequest(request, response) {
+  if (request.headers.host !== host + ':' + port) return reply(response, 403, { error: 'Use ' + origin });
   try {
     if (request.method === 'GET') {
       if (request.url === '/') return reply(response, 200, page, 'text/html');
@@ -518,4 +525,7 @@ createServer(async (request, response) => {
     if (error instanceof RequestError) return reply(response, 400, { error: error.message });
     return reply(response, 502, { error: 'Could not complete the tester request.' });
   }
-}).listen(port, '127.0.0.1', () => console.log('OpenRouter tester: ' + origin));
+}
+
+(tls ? createSecureServer(tls, handleRequest) : createServer(handleRequest))
+  .listen(port, host, () => console.log('OpenRouter tester: ' + origin));

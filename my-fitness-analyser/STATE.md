@@ -353,6 +353,15 @@ Next action: measure cold and return visits on the owner's physical iPhone.
 ## Verification and deployment
 
 
+Coaching validation distinguishes instructions for a future run from
+reclassification of Garmin history. It removes duplicate day units and
+normalizes the fixed 28-day window label. After one correction, an invalid
+optional finding can be omitted when the core decision validates. A live
+synthetic Nemotron regression successfully returned and accepted the
+phrase “Do not run the remaining distance just to meet the goal.”
+The local playground supports opt-in HTTPS on a private LAN address.
+
+
 OpenRouter coaching constrains the primary fact to the app's decision,
 provides exact field-level validation feedback, and retries with the
 rejected assistant draft. The model packet contains at most ten detailed

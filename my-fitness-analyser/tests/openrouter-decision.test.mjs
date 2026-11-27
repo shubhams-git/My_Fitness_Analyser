@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { coachingEvidence } from '../analysis/coaching-evidence.mjs';
-import { coachingResponseSchema, decisionReport, providerEvidence, recordedDecision, validateDecision } from '../analysis/coaching-decision.mjs';
+import { coachingResponseSchema, decisionReport, normalizeDecisionDraft, providerEvidence, recordedDecision, salvageDecisionFindings, validateDecision } from '../analysis/coaching-decision.mjs';
 import { syntheticCoachingFixture } from '../scripts/synthetic-coaching.mjs';
 import { coachingContent } from '../prototypes/coaching-content.js';
 
@@ -144,6 +144,12 @@ test('weekly coaching diagnoses individual failures from completed model drafts'
     signalFactId:'goal.weekly.remaining',evidenceFactIds:['goal.weekly.remaining','load.recorded7d'],findings:[]
   };
   assert.equal(validateDecision(valid,facts,'weekly'),valid);
+  const redundantDay = {...valid,explanation:'You have {goal.weekly.remaining} left. The week ends in {goal.weekly.daysLeft} day.'};
+  assert.equal(validateDecision(normalizeDecisionDraft(redundantDay,facts),facts,'weekly').explanation,valid.explanation);
+  const window = {...valid,explanation:'Recent 28 day running volume is recorded. Review the last 28 days.'};
+  assert.match(normalizeDecisionDraft(window,[...facts,{id:'volume.28d.recent.distance',unit:'m'}]).explanation,
+    /twenty-eight-day running volume.*last twenty-eight days/);
+  assert.equal(normalizeDecisionDraft(window,facts).explanation,window.explanation);
   assert.deepEqual(coachingResponseSchema(facts,'weekly').properties.signalFactId.enum,
     ['goal.weekly.remaining','goal.weekly.daysLeft']);
   assert.throws(()=>validateDecision({...valid,signalFactId:'load.recorded7d',
@@ -171,4 +177,21 @@ test('accidental starts stay in the record and out of coaching volume while deli
   assert.ok(!Object.values(pack.mapping).includes('micro'));
   assert.ok(Object.values(pack.mapping).includes('short'));
   assert.ok(Object.hasOwn(library.activities,'micro'));
+});
+
+test('next-session restrictions and walk breaks do not reclassify logged runs', () => {
+  const facts=[{id:'goal.weekly.remaining',value:6200,unit:'m'},{id:'goal.weekly.daysLeft',value:1,unit:'days'}];
+  const draft={
+    headline:'Keep the next run aerobic',
+    explanation:'The goal has {goal.weekly.remaining} remaining. The week ends in {goal.weekly.daysLeft}.',
+    nextAction:'Do not run the remaining distance just to meet the goal. Take a short walk break if you cross your usual cap.',
+    cue:'If breathing gets labored, walk until it settles.',
+    signalFactId:'goal.weekly.remaining',evidenceFactIds:['goal.weekly.remaining','goal.weekly.daysLeft'],findings:[]
+  };
+  assert.equal(validateDecision(draft,facts,'weekly'),draft);
+  const badFinding = { title:'Recent load warrants care', tag:'watch', body:'Your 28 day load was high. Keep the next run easy.' };
+  assert.deepEqual(salvageDecisionFindings({...draft,findings:[badFinding]},facts,'weekly'),draft);
+  assert.equal(salvageDecisionFindings({...draft,nextAction:'Run 7 km tomorrow.',findings:[badFinding]},facts,'weekly'),null);
+  for(const explanation of ['That was not a real run. Repeat a familiar route.', 'That was walk-like. Keep the effort steady.'])
+    assert.throws(()=>validateDecision({...draft,explanation},facts,'weekly'),/explanation: Reclassified recorded running with/);
 });
