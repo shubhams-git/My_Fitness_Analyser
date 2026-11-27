@@ -185,9 +185,10 @@ const page = `<!doctype html>
     <div id="controls" hidden>
       <div class="actions">
         <button id="sync" type="button" class="secondary">Sync Garmin</button>
-        <button id="preview" type="button" class="secondary">Load request preview</button>
+        <button id="preview" type="button" class="secondary">Reload request preview</button>
         <button id="logout" type="button" class="secondary">Sign out</button>
       </div>
+      <p id="sync-status" class="muted" role="status" hidden></p>
       <label>API key<select id="key"></select></label>
       <label>Website coaching model<select id="model"></select></label>
       <div id="request-data" hidden>
@@ -196,7 +197,8 @@ const page = `<!doctype html>
         <details open><summary>Training evidence sent to the model</summary><pre id="evidence"></pre></details>
         <details><summary>Full OpenRouter request</summary><code>POST ${endpoint}</code><pre id="payload"></pre></details>
       </div>
-      <button id="send" type="button" disabled>Send coaching request</button>
+      <button id="send" type="button" aria-describedby="send-status" disabled>Send coaching request</button>
+      <p id="send-status" class="muted" role="status"></p>
       <small>Sends the evidence above to OpenRouter using the selected free route. The playground leaves the output token limit unset.</small>
     </div>
   </section>
@@ -217,7 +219,28 @@ const send = byId('send');
 const status = byId('status');
 const result = byId('result');
 const requestData = byId('request-data');
-let fingerprint;
+const sendStatus = byId('send-status');
+const syncStatus = byId('sync-status');
+const sync = byId('sync');
+const reload = byId('preview');
+let previewVersion = 0;
+let syncStarted = null;
+let sending = false;
+let preview;
+
+function updateSend() {
+  const reason = sending ? 'Waiting for OpenRouter…'
+    : syncStarted !== null ? 'Send will be available once Garmin sync finishes and the preview is ready.'
+    : !preview ? 'Preparing the request preview. No data is being sent to OpenRouter.'
+    : preview.error ? preview.error
+    : preview.blocked ? preview.blocked
+    : !key.value ? 'Configure an OpenRouter key in .env and restart the playground.'
+    : '';
+  send.disabled = Boolean(reason);
+  send.textContent = sending ? 'Sending…' : 'Send coaching request';
+  sendStatus.textContent = reason || 'Ready to send the request shown above.';
+  sendStatus.className = preview?.error || preview?.blocked ? 'error' : 'muted';
+}
 
 function add(parent, tag, text, id) {
   const element = document.createElement(tag);
@@ -242,10 +265,11 @@ async function api(path, body) {
 }
 
 function clearPreview() {
-  fingerprint = undefined;
+  previewVersion++;
+  preview = undefined;
   requestData.hidden = true;
   for (const id of ['prompt', 'evidence', 'payload']) byId(id).textContent = '';
-  send.disabled = true;
+  updateSend();
 }
 
 function setSignedIn(signedIn) {
@@ -253,6 +277,8 @@ function setSignedIn(signedIn) {
   controls.hidden = !signedIn;
   if (!signedIn) {
     clearPreview();
+    syncStatus.hidden = true;
+    syncStatus.textContent = '';
     result.replaceChildren();
     status.textContent = 'Sign in to load your coaching evidence.';
   }
@@ -260,24 +286,49 @@ function setSignedIn(signedIn) {
 
 async function action(button, work) {
   button.disabled = true;
-  controls.inert = true;
   try {
     await work();
   } catch (error) {
     source.textContent = error.message;
   } finally {
-    controls.inert = false;
     button.disabled = false;
   }
+}
+
+async function loadPreview() {
+  clearPreview();
+  if (controls.hidden || syncStarted !== null) return;
+  const version = previewVersion;
+  try {
+    const loaded = await api('preview', { model: model.value });
+    if (version !== previewVersion) return;
+    const payload = JSON.parse(loaded.body);
+    byId('prompt').textContent = payload.messages[0].content;
+    byId('evidence').textContent = JSON.stringify(JSON.parse(payload.messages[1].content), null, 2);
+    byId('payload').textContent = JSON.stringify(payload, null, 2);
+    requestData.hidden = false;
+    preview = loaded;
+  } catch (error) {
+    if (version !== previewVersion) return;
+    preview = { error: 'Cannot prepare the request. ' + error.message + ' Use Reload request preview to retry.' };
+  }
+  updateSend();
+}
+
+async function openPlayground() {
+  source.textContent = '';
+  setSignedIn(true);
+  status.textContent = 'Send a coaching request to see the result.';
+  await loadPreview();
 }
 
 login.addEventListener('submit', event => {
   event.preventDefault();
   action(event.submitter, async () => {
+    source.textContent = 'Signing in…';
     try {
       await api('login', Object.fromEntries(new FormData(login)));
-      setSignedIn(true);
-      source.textContent = 'Load a preview from your saved record, or sync Garmin first.';
+      await openPlayground();
     } finally {
       login.reset();
     }
@@ -290,33 +341,37 @@ byId('logout').onclick = event => action(event.currentTarget, async () => {
   source.textContent = 'Signed out.';
 });
 
-byId('sync').onclick = event => action(event.currentTarget, async () => {
+sync.onclick = () => action(sync, async () => {
+  syncStarted = Date.now();
+  reload.disabled = true;
+  byId('logout').disabled = true;
   clearPreview();
-  source.textContent = 'Syncing Garmin into your training record…';
-  await api('sync', {});
-  source.textContent = 'Garmin sync finished. Load a new request preview.';
+  syncStatus.hidden = false;
+  syncStatus.className = 'muted';
+  const showProgress = () => {
+    const seconds = Math.floor((Date.now() - syncStarted) / 1000);
+    syncStatus.textContent = 'Syncing Garmin… ' + seconds + ' s elapsed. You can still select a model and key.';
+  };
+  showProgress();
+  const clock = setInterval(showProgress, 1000);
+  try {
+    await api('sync', {});
+    syncStatus.textContent = 'Garmin sync finished.';
+  } catch (error) {
+    syncStatus.className = 'error';
+    syncStatus.textContent = 'Garmin sync did not finish. ' + error.message + ' Loading your saved training record.';
+  } finally {
+    clearInterval(clock);
+    syncStarted = null;
+    reload.disabled = false;
+    byId('logout').disabled = false;
+  }
+  await loadPreview();
 });
 
-byId('preview').onclick = event => action(event.currentTarget, async () => {
-  clearPreview();
-  source.textContent = 'Reading your training record…';
-  const selectedModel = model.value;
-  const preview = await api('preview', { model: selectedModel });
-  if (controls.hidden || model.value !== selectedModel) return;
-  const payload = JSON.parse(preview.body);
-  byId('prompt').textContent = payload.messages[0].content;
-  byId('evidence').textContent = JSON.stringify(JSON.parse(payload.messages[1].content), null, 2);
-  byId('payload').textContent = JSON.stringify(payload, null, 2);
-  requestData.hidden = false;
-  fingerprint = preview.fingerprint;
-  send.disabled = Boolean(preview.blocked) || !key.value;
-  source.textContent = preview.blocked ?? (key.value ? 'Request ready to send.' : 'Configure an OpenRouter key in .env and restart.');
-});
-
-model.onchange = () => {
-  clearPreview();
-  source.textContent = 'Load a preview for the selected model.';
-};
+reload.onclick = loadPreview;
+model.onchange = loadPreview;
+key.onchange = updateSend;
 
 function showResult(report) {
   const last = report.attempts.at(-1);
@@ -365,20 +420,22 @@ function pretty(raw) {
 }
 
 send.onclick = async () => {
-  send.disabled = true;
+  sending = true;
+  updateSend();
   for (const id of ['sync', 'preview', 'model', 'key', 'logout']) byId(id).disabled = true;
   status.className = 'muted';
   status.textContent = 'Waiting for the coaching response…';
   result.replaceChildren();
   try {
-    showResult(await api('send', { keyId: key.value, model: model.value, fingerprint }));
+    showResult(await api('send', { keyId: key.value, model: model.value, fingerprint: preview.fingerprint }));
   } catch (error) {
     status.className = 'error';
     status.textContent = error.message;
-    clearPreview();
+    if (!controls.hidden) await loadPreview();
   } finally {
+    sending = false;
     for (const id of ['sync', 'preview', 'model', 'key', 'logout']) byId(id).disabled = false;
-    send.disabled = !fingerprint;
+    updateSend();
   }
 };
 
@@ -387,7 +444,7 @@ api('options').then(({ keys, routes }) => {
   for (const { id, label } of keys) key.add(new Option(label, id));
   key.add(keys.length ? new Option('Rotate keys (local)', 'rotate') : new Option('No keys configured', ''));
   for (const route of routes) model.add(new Option(route, route));
-}).then(() => api('session')).then(() => setSignedIn(true)).catch(error => { source.textContent = error.message; }).finally(() => { login.inert = false; });
+}).then(() => api('session')).then(openPlayground).catch(error => { source.textContent = error.message; }).finally(() => { login.inert = false; });
 </script>
 </html>`;
 
