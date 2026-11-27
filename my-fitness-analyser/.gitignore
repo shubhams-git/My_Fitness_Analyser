@@ -17,3 +17,5 @@ supabase/.temp/
 .DS_Store
 
 .vercel
+.last-openrouter-run.json
+.last-openrouter-run.json.*.tmp

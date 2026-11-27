@@ -3,6 +3,7 @@ import { createServer as createSecureServer } from 'node:https';
 import { isIPv4 } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { rename, unlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 import { authorize, signIn, signOut } from '../cloud/auth.mjs';
@@ -478,6 +479,20 @@ function reply(response, status, data, type = 'application/json') {
   response.end(type === 'application/json' ? JSON.stringify(data) : data);
 }
 
+const lastRunFile = '.last-openrouter-run.json';
+
+async function saveLastRun(data) {
+  const temporary = lastRunFile + '.' + randomBytes(8).toString('hex') + '.tmp';
+  try {
+    await writeFile(temporary, JSON.stringify({ recordedAt: new Date().toISOString(), ...data }, null, 2),
+      { mode: 0o600, flag: 'wx' });
+    await rename(temporary, lastRunFile);
+  } catch (error) {
+    console.error('[openrouter-tester] Could not save run diagnostics', error);
+    await unlink(temporary).catch(() => {});
+  }
+}
+
 async function handleRequest(request, response) {
   if (request.headers.host !== host + ':' + port) return reply(response, 403, { error: 'Use ' + origin });
   try {
@@ -517,13 +532,22 @@ async function handleRequest(request, response) {
         const { body, blocked, fingerprint } = await prepare(api, input?.model);
         return reply(response, 200, { body, blocked, fingerprint });
       }
-      if (request.url === '/api/send') return reply(response, 200, await complete(api, input));
+      if (request.url === '/api/send') {
+        const result = await complete(api, input);
+        await saveLastRun({ status: 200, attempts: result.attempts, fallback: result.fallback });
+        return reply(response, 200, result);
+      }
     }
     return reply(response, 404, { error: 'Page not found.' });
   } catch (error) {
-    if (error instanceof CloudError) return reply(response, error.status, { error: error.message });
-    if (error instanceof RequestError) return reply(response, 400, { error: error.message });
-    return reply(response, 502, { error: 'Could not complete the tester request.' });
+    console.error('[openrouter-tester]', error);
+    const status = error instanceof CloudError ? error.status : error instanceof RequestError ? 400 : 502;
+    if (request.method === 'POST' && request.url === '/api/send') {
+      const redact = value => [...keys.values()].reduce((text, key) => text.split(key.secret).join('[key redacted]'), String(value ?? ''));
+      await saveLastRun({ status, error: { name: error?.name, message: redact(error?.message ?? error), stack: redact(error?.stack) } });
+    }
+    return reply(response, status, { error: status === 502 && !(error instanceof CloudError) ?
+      'Could not complete the tester request.' : error.message });
   }
 }
 

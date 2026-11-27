@@ -46,6 +46,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       return [];
     }
   };
+  let retryCount=0;
   const analysisFetcher = async (url, options) => {
     assert.ok(!url.endsWith('/key'), 'configured keys are sent directly without account metadata checks');
     if (url.endsWith('/endpoints')) return Response.json({ data: { endpoints: [
@@ -56,19 +57,20 @@ test('Update Analysis rotates directly through configured keys on every explicit
     const slot = requests++;
     const request = JSON.parse(options.body);
     const retry = request.messages.length === 4;
-    assert.equal(options.headers.authorization, 'Bearer ' + keys[(slot - Number(retry)) % keys.length]);
+    if(retry)retryCount++;
+    assert.equal(options.headers.authorization, 'Bearer ' + keys[(slot - retryCount) % keys.length]);
     if (retry) {
       assert.deepEqual(request.messages.at(-2),{role:'assistant',content:'{}'});
       assert.match(request.messages.at(-1).content,/failed validation/);
     }
     const primary = request.model === 'nvidia/nemotron-3.5-super-vl:free';
-    if (scenario !== 'fallback' || slot < 4) assert.ok(primary);
-    if(primary)assert.deepEqual(request.reasoning,{max_tokens:2500});
+    if (!['fallback','invalid'].includes(scenario) || slot < 4) assert.ok(primary);
+    if(primary)assert.deepEqual(request.reasoning,{max_tokens:retry?1500:2500});
     assert.deepEqual(request.provider.max_price, { prompt: 0, completion: 0, request: 0 });
     assert.doesNotMatch(JSON.stringify(request), /garminRecovery|coordinates|2026-\d\d-\d\d/);
     assert.equal(request.temperature, 0.3);
     assert.equal(request.response_format.json_schema.strict, true);
-    if(scenario==='invalid')return Response.json({provider:'Nvidia',model:request.model,usage:{cost:0},choices:[{finish_reason:'stop',message:{content:'{}'}}]});
+    if(scenario==='invalid'&&primary)return Response.json({provider:'Nvidia',model:request.model,usage:{cost:0},choices:[{finish_reason:'stop',message:{content:'{}'}}]});
     if (scenario === 'quota' || scenario === 'fallback' && slot === 2)
       return Response.json({ error: { message: 'Daily free quota reached' } }, { status: 429 });
     if (scenario === 'fallback' && primary)
@@ -134,9 +136,10 @@ test('Update Analysis rotates directly through configured keys on every explicit
     assert.equal(requests, 15);
     scenario='invalid';
     const invalid=await route('ai-review',{method:'POST',enrich:true,body});
-    assert.equal(invalid.fallback,'recorded');
-    assert.match(invalid.report.verdict.cue,/halfway/);
-    assert.equal(requests,17);
+    assert.equal(invalid.fallback,null);
+    assert.equal(invalid.model,'particle-ai/particle-1:free');
+    assert.deepEqual(invalid.attempts.map(a=>a.model),['nvidia/nemotron-3.5-super-vl:free','particle-ai/particle-1:free']);
+    assert.equal(requests,18);
     const other = '22222222-2222-4222-8222-222222222222';
     await db.exec(`reset role;insert into fitness_owners values('${other}');set role authenticated;
       select set_config('request.jwt.claim.sub','${other}',false)`);
@@ -184,7 +187,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       })]);
       assert.match(markup, /Enable Training sharing in AI settings to get a coaching brief.*?<\/p>/s);
       assert.match(markup, /Supporting evidence/);
-      assert.equal(requests, 17);
+      assert.equal(requests, 18);
     } finally {
       Object.assign(globalThis, originals);
     }

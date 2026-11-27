@@ -122,7 +122,10 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
       return failed('This free coaching route is unavailable.');
     for (let index = 0; index < 2; index++) {
       if (!await allowed()) return failed('Training sharing changed while preparing the request.');
-      const body = correction ? { ...payload, messages: [...payload.messages,
+      const body = correction ? { ...payload,
+        ...(Number.isFinite(payload.reasoning?.max_tokens) ?
+          { reasoning: { ...payload.reasoning, max_tokens: Math.min(payload.reasoning.max_tokens, 1500) } } : {}),
+        messages: [...payload.messages,
         ...(rejectedDraft ? [{role:'assistant',content:rejectedDraft}] : []),
         {role:'user',content:correction}] } : payload;
       const response = await fetcher(root + '/chat/completions', {
@@ -202,7 +205,7 @@ export class RecordedAnalysis {
     return this.api.json('/rest/v1/rpc/' + rpc, { method: 'POST', body: { allow_analysis: enabled, disclosure: this.disclosure } });
   }
   fingerprint(hash) {
-    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v6' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
+    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v7' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
   }
   async status({ settings = false, summary = false } = {}) {
     const consent = await this.preference().catch(() => ({ enabled: null, revision: 0, disclosureVersion: this.disclosure }));
@@ -264,7 +267,7 @@ export class RecordedAnalysis {
             if (!excluded.has(index)) {
               result = await coach(pack, this.keys[index], this.fetcher, allowed, route, Math.min(attemptBudgetMs, remaining));
               attempts.push(result.attempt);
-              if (result.report || result.validationFailed) break routes;
+              if (result.report) break routes;
               if (result.keyLimited) excluded.add(index);
               else break;
             }

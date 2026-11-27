@@ -3,7 +3,7 @@ import test from 'node:test';
 import { coachingEvidence } from '../analysis/coaching-evidence.mjs';
 import { coachingResponseSchema, decisionReport, normalizeDecisionDraft, providerEvidence, recordedDecision, salvageDecisionFindings, validateDecision } from '../analysis/coaching-decision.mjs';
 import { syntheticCoachingFixture } from '../scripts/synthetic-coaching.mjs';
-import { coachingContent } from '../prototypes/coaching-content.js';
+import { coachingContent, formatFact } from '../prototypes/coaching-content.js';
 
 test('decision evidence keeps movement separate and prioritizes pain, event and weekly goals', () => {
   const anchor = '2026-11-27';
@@ -149,7 +149,19 @@ test('weekly coaching diagnoses individual failures from completed model drafts'
   const window = {...valid,explanation:'Recent 28 day running volume is recorded. Review the last 28 days.'};
   assert.match(normalizeDecisionDraft(window,[...facts,{id:'volume.28d.recent.distance',unit:'m'}]).explanation,
     /twenty-eight-day running volume.*last twenty-eight days/);
-  assert.equal(normalizeDecisionDraft(window,facts).explanation,window.explanation);
+  assert.match(normalizeDecisionDraft(window,facts).explanation,/twenty-eight-day/);
+  const sample={...valid,explanation:'The run covered {goal.weekly.remaining} km at {s02.hrBpm} bpm. Compare 7-day load, 14 day volume, prior 28 days and Zone 2 VO2 max.'};
+  const normalized=normalizeDecisionDraft(sample,facts);
+  assert.equal(normalized.explanation,'The run covered {goal.weekly.remaining} at {s02.hrBpm}. Compare seven-day load, fourteen-day volume, prior twenty-eight days and Zone Two aerobic capacity.');
+  assert.equal(validateDecision(normalized,facts,'weekly'),normalized);
+  assert.throws(()=>validateDecision(normalizeDecisionDraft({...valid,cue:'Use 149 bpm.'},facts),facts,'weekly'),/Bare numeric text "149"/);
+  assert.throws(()=>validateDecision(normalizeDecisionDraft({...valid,cue:'Hold your heart-rate Zone 2.'},facts),facts,'weekly'),/Personal zones require matching reviewed facts/);
+  assert.equal(validateDecision({...valid,explanation:'steady '.repeat(98)+'effort. Rest.'},facts,'weekly').explanation.split(' ').length,100);
+  for(const [field,limit] of [['explanation',100],['nextAction',70],['cue',45],['findings.body',75]]){
+    const over='steady '.repeat(limit)+'steady.';
+    const draft=field==='findings.body'?{...valid,findings:[{title:'Take a shorter route',tag:'watch',body:over}]}:{...valid,[field]:over};
+    assert.throws(()=>validateDecision(draft,facts,'weekly'),new RegExp(field+': '+(limit+1)+' words exceeds the limit of '+limit));
+  }
   assert.deepEqual(coachingResponseSchema(facts,'weekly').properties.signalFactId.enum,
     ['goal.weekly.remaining','goal.weekly.daysLeft']);
   assert.throws(()=>validateDecision({...valid,signalFactId:'load.recorded7d',
@@ -164,18 +176,22 @@ test('weekly coaching diagnoses individual failures from completed model drafts'
 test('accidental starts stay in the record and out of coaching volume while deliberate short runs remain', () => {
   const anchor='2026-11-28';
   const library={activities:{},feedback:{},coachingPreferences:{intents:{short:'easy_z2'}}};
-  for(const [id,distance,timer] of [['micro',6,20],['short',71,70],['longer',80,120],['regular',3019,1800]]){
-    library.activities[id]={id,date:anchor,sport:'Run',source:'Garmin Connect',distance,timer,
-      provider:{id,detail:{activityTypeDTO:{typeKey:'running'}}}};
+  for(const [id,distance,timer,cadence,typeKey] of [
+    ['micro',6,20,120,'running'],['stationary',6,317,40,'running'],['short',71,70,40,'running'],
+    ['longer',80,120,160,'treadmill_running'],['regular',3019,1800,85,'running']
+  ]){
+    library.activities[id]={id,date:anchor,sport:'Run',source:'Garmin Connect',distance,timer,cadence,
+      provider:{id,detail:{activityTypeDTO:{typeKey}}}};
   }
   const goalVersions=[{kind:'weekly-distance',effectiveFrom:'2026-11-23',target:20000,revision:1}];
   const pack=coachingEvidence(library,{anchor,decisionEvidence:true,strengthEntries:[],goalVersions});
   const facts=Object.fromEntries(pack.content.facts.map(f=>[f.id,f.value]));
-  assert.equal(facts['goal.weekly.current'],3176);
+  assert.equal(facts['goal.weekly.current'],3182);
   assert.equal(facts['volume.28d.recent.runs'],3);
   assert.equal(facts['volume.28d.recent.distance'],3170);
   assert.ok(!Object.values(pack.mapping).includes('micro'));
-  assert.ok(Object.values(pack.mapping).includes('short'));
+  assert.ok(!Object.values(pack.mapping).includes('stationary'));
+  for(const id of ['short','longer','regular']) assert.ok(Object.values(pack.mapping).includes(id));
   assert.ok(Object.hasOwn(library.activities,'micro'));
 });
 
@@ -194,4 +210,13 @@ test('next-session restrictions and walk breaks do not reclassify logged runs', 
   assert.equal(salvageDecisionFindings({...draft,nextAction:'Run 7 km tomorrow.',findings:[badFinding]},facts,'weekly'),null);
   for(const explanation of ['That was not a real run. Repeat a familiar route.', 'That was walk-like. Keep the effort steady.'])
     assert.throws(()=>validateDecision({...draft,explanation},facts,'weekly'),/explanation: Reclassified recorded running with/);
+});
+
+
+test('duration formatting uses hours and minutes for sleep and long runs', () => {
+  for(const [id,value,expected] of [
+    ['recovery.sleep.change',3970.2,'1h 06m'], ['recovery.sleep.baseline',26681,'7h 25m'],
+    ['recovery.sleep.short',2700,'45m'], ['recovery.sleep.change',-3970.2,'-1h 06m'],
+    ['s01.durationS',3600,'1h 00m'], ['s01.best400',98,'1:38'], ['s01.durationS',-98,'-1:38']
+  ]) assert.equal(formatFact({id,value,unit:'s'}),expected);
 });

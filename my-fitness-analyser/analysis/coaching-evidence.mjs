@@ -80,10 +80,13 @@ export function* coachingViews(pack){
 export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],goalVersions=[],strengthEntries=null,includeRecovery=false,decisionEvidence=false}={}){
  const activities=Object.values(library.activities).filter(a=>!a.synthetic&&a.date>='2026-07-01'),wholeTraining=strengthEntries!==null;
  const data=trainingDataset(activities,library.feedback,{window:'all',anchor,zoneVersions,goalVersions,garminGoals:wholeTraining});
- const isMicro=s=>s.nativeKind==='run'&&Number.isFinite(s.distanceM)&&s.distanceM<250&&
-  Number.isFinite(s.durationS)&&s.durationS<120&&!library.coachingPreferences?.intents?.[s.id]&&
-  !s.checkinComplete&&!s.discomfort&&!Number.isFinite(library.activities[s.id]?.fitCoaching?.garminRpe)&&
-  !Number.isFinite(library.activities[s.id]?.fitCoaching?.garminFeel);
+ const isMicro=s=>{
+  const activity=library.activities[s.id],cadence=activity?.cadence;
+  return s.nativeKind==='run'&&Number.isFinite(s.distanceM)&&s.distanceM<250&&
+   (Number.isFinite(s.durationS)&&s.durationS<120||Number.isFinite(cadence)&&cadence<100)&&
+   !library.coachingPreferences?.intents?.[s.id]&&!s.checkinComplete&&!s.discomfort&&
+   !Number.isFinite(activity?.fitCoaching?.garminRpe)&&!Number.isFinite(activity?.fitCoaching?.garminFeel);
+ };
  const eligible=data.sessions.filter(s=>decisionEvidence?['run','walk'].includes(s.nativeKind)&&!isMicro(s):s.run&&(!wholeTraining||s.garminOutdoor));
  const classifications=new Map(decisionEvidence?eligible.map(s=>[s.id,s.nativeKind]):[]);
  const runs=eligible.filter(s=>!decisionEvidence||classifications.get(s.id)==='run');

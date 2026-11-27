@@ -353,6 +353,12 @@ Next action: measure cold and return visits on the owner's physical iPhone.
 ## Verification and deployment
 
 
+Sleep and long durations render as hours and minutes. Coaching normalizes
+known redundant units, retains strict fact validation, and tries the next
+free route when a draft fails validation. The playground preserves the last
+send diagnostics in the ignored local .last-openrouter-run.json file.
+
+
 Coaching validation distinguishes instructions for a future run from
 reclassification of Garmin history. It removes duplicate day units and
 normalizes the fixed 28-day window label. After one correction, an invalid
