@@ -450,3 +450,13 @@ Account keeps Garmin sync in view and uses disclosures for occasional tasks.
 Invitation and recovery links open password setup directly. Motion is limited
 to the selected navigation indicator, section accent rules and disclosure
 feedback. See [the mobile review](.impeccable/critique/2026-11-19T19-01-33Z__prototypes-account-js.md).
+
+## Training coaching decisions and movement evidence
+
+Use app-derived classification, goal progress and run measurements to choose the
+decision in this order: discomfort, near-term event, weekly goal, then a pattern.
+Preserve Garmin source data. Store member corrections and the upcoming event in
+the existing private library. Validate the model response against the exact
+facts sent, retry once on invalid output, and use a recorded brief if it fails.
+Keep the app-side model fallback list so each free route carries its own
+provider pin, capability check, and key rotation.

@@ -61,9 +61,46 @@ export async function privateHandler(request,response,route,{configReader=cloudC
       throw new CloudError(428,'Connect Garmin in Account to finish setting up your record.');
     if(route==='goals'&&['GET','POST'].includes(request.method)){const goals=new CloudGoals(api);send(200,request.method==='GET'?await goals.snapshot():await goals.save(JSON.parse((await readBody(request,8192)).toString())));return;}
     if(route==='zones'&&['GET','POST'].includes(request.method)){const zones=new CloudZones(api);send(200,request.method==='GET'?await zones.snapshot():await zones.save(JSON.parse((await readBody(request,8192)).toString())));return;}
+    if(route==='coaching-input'&&request.method==='POST'){
+      const input=JSON.parse((await readBody(request,4096)).toString())||{};
+      if(input.action==='event'){
+        const event=input.event;
+        if(event!==null&&(!/^\d{4}-\d{2}-\d{2}$/.test(event?.date||'')||
+          !Number.isFinite(Date.parse(event.date))||new Date(event.date).toISOString().slice(0,10)!==event.date||
+          !Number.isInteger(event.distanceM)||event.distanceM<100||event.distanceM>500000))
+          throw new CloudError(400,'Enter an event date and a distance from 0.1 to 500 km.');
+        await library.mutate(data=>{
+          data.coachingPreferences={...data.coachingPreferences,event:event&&{date:event.date,distanceM:event.distanceM}};
+        });
+      }else if(input.action==='kind'||input.action==='checkin'){
+        const data=await library.read();
+        const id=input.id;
+        if(typeof id!=='string'||!Object.hasOwn(data.activities,id))throw new CloudError(404,'Activity was not found.');
+        if(input.action==='kind'){
+          if(!['run','walk-like',null].includes(input.kind))throw new CloudError(400,'Choose Run, Walk or Automatic.');
+          await library.mutate(state=>{
+            const prefs=state.coachingPreferences??={};
+            const kinds=prefs.kinds??={};
+            if(input.kind===null)delete kinds[id];
+            else Object.defineProperty(kinds,id,{value:input.kind,enumerable:true,writable:true,configurable:true});
+          });
+        }else{
+          const current=data.feedback[id];
+          if(Number(current?.revision??0)!==input.revision)throw new CloudError(409,'Your check-in changed. Reload and try again.');
+          const {breathing,finish,discomfort,effort}=input.answers??{};
+          try{
+            await library.save(id,{...current,revision:input.revision,answers:{breathing,finish,discomfort,effort},location:input.location},[id]);
+          }catch(error){
+            if(error instanceof CloudError)throw error;
+            throw new CloudError(400,error.message);
+          }
+        }
+      }else throw new CloudError(400,'Choose a coaching setting to update.');
+      send(200,{saved:true});return;
+    }
     if(['weight-ai','weight-ai-consent','ai-consent','ai-review'].includes(route)&&['GET','POST'].includes(request.method)){
       const kind=route.startsWith('weight-')?'weight':'training';
-      const engine=kind==='weight'?new WeightIntelligence(api,{env}):new TrainingIntelligence(api,library,{env,wholeTraining:true,durable:true});
+      const engine=kind==='weight'?new WeightIntelligence(api,{env}):new TrainingIntelligence(api,library,{env,wholeTraining:true,durable:true,decisionEvidence:true});
       const analysis=new RecordedAnalysis(api,kind,()=>engine.context(),{env,fetcher:analysisFetcher});
       const params=new URL(request.url,'https://app.invalid').searchParams;
       if(route.endsWith('-consent')){

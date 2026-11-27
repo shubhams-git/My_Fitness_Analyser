@@ -59,7 +59,7 @@ async function benchmark() {
   if (!routes.every(route => /^[a-z0-9.-]+\/[a-z0-9.-]+:free$/.test(route.model) && route.provider && route.providerName))
     throw Error('Benchmark requires a free model, exact provider tag and reported provider name.');
   if (keys.length < routes.length) throw Error('Provide enough distinct keys for the selected routes.');
-  const pack = coachingEvidence(readOwnerLibrary(), { anchor: localDay(), strengthEntries: [], includeRecovery: true });
+  const pack = coachingEvidence(readOwnerLibrary(), { anchor: localDay(), strengthEntries: [], includeRecovery: true, decisionEvidence: true });
   if (!pack.content.sessions.length) throw Error('No eligible recorded runs.');
   const offset = Number(options.find(arg => arg.startsWith('--start-slot='))?.slice(13) ?? 1) - 1;
   if (!Number.isSafeInteger(offset) || offset < 0 || offset >= keys.length) throw Error('Invalid starting key slot.');

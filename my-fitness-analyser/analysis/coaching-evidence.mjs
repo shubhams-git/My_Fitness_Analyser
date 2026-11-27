@@ -1,3 +1,4 @@
+import { addCoachingDecisionEvidence, coachingKind } from './decision-evidence.mjs';
 import {appendGoalEvidence} from './goal-evidence.mjs';
 import {zoneShares,zoneAt,aggregateZones} from '../prototypes/zone-model.js';
 import { createHash } from 'node:crypto';
@@ -76,9 +77,13 @@ export function* coachingViews(pack){
   yield {...pack,content};
  }
 }
-export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],goalVersions=[],strengthEntries=null,includeRecovery=false}={}){
+export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],goalVersions=[],strengthEntries=null,includeRecovery=false,decisionEvidence=false}={}){
  const activities=Object.values(library.activities).filter(a=>!a.synthetic&&a.date>='2026-07-01'),wholeTraining=strengthEntries!==null;
- const data=trainingDataset(activities,library.feedback,{window:'all',anchor,zoneVersions,goalVersions,garminGoals:wholeTraining}),runs=data.sessions.filter(s=>s.run&&(!wholeTraining||s.garminOutdoor)),selected=runs.slice(0,wholeTraining?(includeRecovery?24:12):60),facts=[],mapping={};
+ const data=trainingDataset(activities,library.feedback,{window:'all',anchor,zoneVersions,goalVersions,garminGoals:wholeTraining});
+ const eligible=data.sessions.filter(s=>(!decisionEvidence||s.date<=anchor)&&(s.run||decisionEvidence&&s.kind==='walk')&&(!wholeTraining||s.garminOutdoor||decisionEvidence&&s.sourceKind==='garmin'&&s.environment==='outdoor'));
+ const classifications=new Map(decisionEvidence?eligible.map(s=>[s.id,coachingKind(s,library.activities[s.id],library.coachingPreferences?.kinds?.[s.id])]):[]);
+ const runs=eligible.filter(s=>!decisionEvidence||classifications.get(s.id)==='run');
+ const selected=eligible.slice(0,wholeTraining?(includeRecovery?24:12):60),facts=[],mapping={};
  const add=(id,label,value,unit,sessionIds=[])=>{if(Number.isFinite(value))facts.push({id,label,value,unit,sessionIds});};
  add('history.runs','Imported runs',runs.length,'count');
  if(runs.some(s=>s.distanceM!==null))add('history.distance','Imported running distance',runs.reduce((n,s)=>n+(s.distanceM??0),0),'m');
@@ -96,7 +101,7 @@ export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],g
   add(ref+'.power','Recorded average running power',a?.avgPower??a?.provider?.detail?.summaryDTO?.avgPower,'W',[ref]);
   for(const e of s.bestEfforts||[])if([400,1000,2000,5000].includes(e.distanceM))add(ref+'.best'+e.distanceM,'Fastest elapsed '+e.distanceM+' metre segment',e.elapsedS,'s',[ref]);
   add(ref+'.effort','Reported effort',s.effortRating,'/10',[ref]);
-  const splits=(s.recordCount?kilometreSplits(a).filter(x=>x.complete).map(x=>x.paceSPerKm):
+  const splits=(s.recordCount?kilometreSplits(a).filter(x=>x.complete&&(!decisionEvidence||x.distanceM>=999.9)).map(x=>x.paceSPerKm):
    (a.splits||[]).filter(x=>x.distanceM===1000||x.displayedDistanceKm===1).map(x=>x.paceSecondsPerKm)).filter(Number.isFinite);
   if(splits.length>=2){add(ref+'.openingSplit','Opening full kilometre',splits[0],'s/km',[ref]);add(ref+'.closingSplit','Closing full kilometre',splits.at(-1),'s/km',[ref]);add(ref+'.splitChange','Closing minus opening full-kilometre pace',splits.at(-1)-splits[0],'s/km',[ref]);}
   splits.slice(0,wholeTraining?16:splits.length).forEach((v,i)=>add(ref+'.split'+(i+1)+'Pace','Full kilometre '+(i+1)+' pace',v,'s/km',[ref]));
@@ -109,7 +114,7 @@ export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],g
  const affectedStrength=(strengthEntries||[]).filter(s=>!s.deleted&&s.discomfort==='affected'&&age(s.date_key)>=0&&age(s.date_key)<14);
  if(affected.length||affectedStrength.length)add('safety.affected','Check-ins reporting that discomfort affected a workout',affected.length+affectedStrength.length,'count',affected.map(s=>refsById.get(s.id)).filter(Boolean));
  const comparisons=[];
- for(const {id,earlierIds,baseline,change} of comparableRunPaces(selected,{allowScreenshot:!wholeTraining})){
+ for(const {id,earlierIds,baseline,change} of comparableRunPaces(selected.filter(s=>!decisionEvidence||classifications.get(s.id)==='run'),{allowScreenshot:!wholeTraining})){
   const refs=[refsById.get(id),...earlierIds.map(id=>refsById.get(id))],prefix='comparison.'+refs[0];
   add(prefix+'.baselinePace','Earlier similar-distance runs: median pace',baseline,'s/km',refs.slice(1));add(prefix+'.paceChange','Recorded pace minus earlier median pace',change,'s/km',refs);add(prefix+'.paceDifference','Absolute pace difference from earlier median',Math.abs(change),'s/km',refs);add(prefix+'.count','Earlier comparison runs',earlierIds.length,'count',refs.slice(1));
   comparisons.push({ref:prefix,sessionIds:refs,direction:change>0?'slower':change<0?'faster':'unchanged',rule:'Same source, run type, environment and time basis; distance within twenty percent. Effort, weather and terrain are not controlled.'});
@@ -155,5 +160,14 @@ export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],g
    if(timedDays.length)add('workouts.'+key+'.duration','Recorded '+kind+' time in the last fourteen days',timedDays.reduce((sum,row)=>sum+row.durationS,0),'s');
   }
  }
- const hash=evidenceHash(content);return {content,mapping,hash,legacyHash:hash};
+ if(decisionEvidence)addCoachingDecisionEvidence(content,{library,data,anchor,selected,classifications,add});
+ const hash=evidenceHash(content);
+ const latest=decisionEvidence?selected.find(s=>classifications.get(s.id)==='run'):null;
+ const check=latest&&library.feedback[latest.id];
+ const coachingSettings=decisionEvidence?{
+  event:library.coachingPreferences?.event??null,
+  checkin:latest&&(!check?.answers?.breathing||!check?.answers?.finish||!check?.answers?.discomfort)?
+    {id:latest.id,revision:check?.revision??0,answers:check?.answers??{},location:check?.location??null}:null
+ }:null;
+ return {content,mapping,hash,legacyHash:hash,coachingSettings};
 }

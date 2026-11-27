@@ -50,27 +50,35 @@ test('Update Analysis rotates directly through configured keys on every explicit
     assert.ok(!url.endsWith('/key'), 'configured keys are sent directly without account metadata checks');
     if (url.endsWith('/endpoints')) return Response.json({ data: { endpoints: [
       ...['nvidia', 'particle-ai/us', 'baidu'].map(tag => ({
-        tag, pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning']
+        tag, pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning','temperature']
       }))
     ] } });
     const slot = requests++;
-    assert.equal(options.headers.authorization, 'Bearer ' + keys[slot % keys.length]);
     const request = JSON.parse(options.body);
+    const retry = request.messages.length === 3;
+    assert.equal(options.headers.authorization, 'Bearer ' + keys[(slot - Number(retry)) % keys.length]);
+    if (retry) assert.match(request.messages.at(-1).content,/failed validation/);
     const primary = request.model === 'nvidia/nemotron-3.5-super-vl:free';
     if (scenario !== 'fallback' || slot < 4) assert.ok(primary);
     assert.deepEqual(request.provider.max_price, { prompt: 0, completion: 0, request: 0 });
     assert.doesNotMatch(JSON.stringify(request), /garminRecovery|coordinates|2026-\d\d-\d\d/);
+    assert.equal(request.temperature, 0.3);
+    assert.equal(request.response_format.json_schema.strict, true);
+    if(scenario==='invalid')return Response.json({provider:'Nvidia',model:request.model,usage:{cost:0},choices:[{finish_reason:'stop',message:{content:'{}'}}]});
     if (scenario === 'quota' || scenario === 'fallback' && slot === 2)
       return Response.json({ error: { message: 'Daily free quota reached' } }, { status: 429 });
     if (scenario === 'fallback' && primary)
       return Response.json({ error: { metadata: { provider_name: 'Nvidia' } } }, { status: 429 });
     return Response.json({ provider: primary ? 'Nvidia' : 'Particle AI', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
-      finish_reason: 'stop', message: { content: JSON.stringify({ verdict: {
-        text: 'Repeat a familiar loop before adding distance.',
-        explanation: 'Your log covers {history.runs} runs. A familiar loop gives you a better comparison of effort against pace.',
-        nextAction: 'Start at a pace where you can speak in full sentences and check your breathing again before the finish.',
-        signalFactId: 'history.runs'
-      } }) }
+      finish_reason: 'stop', message: { content: JSON.stringify({
+        headline: 'Repeat a familiar loop',
+        explanation: 'Your log covers {history.runs} runs. You have complete check-ins for {history.checkedRuns}.',
+        nextAction: 'Repeat a familiar loop and note how your opening effort compares.',
+        cue: 'If you cannot speak a full sentence at halfway, ease off.',
+        signalFactId: 'history.runs',
+        evidenceFactIds: ['history.runs','history.checkedRuns'],
+        findings: []
+      }) }
     }] });
   };
   const route = async (name, { method = 'GET', body, enrich = false } = {}) => {
@@ -120,6 +128,11 @@ test('Update Analysis rotates directly through configured keys on every explicit
     assert.match(failure.attempt.error, /daily free request limit/);
     assert.deepEqual((await route('ai-review')).review.report, recovered.report);
     assert.equal(requests, 15);
+    scenario='invalid';
+    const invalid=await route('ai-review',{method:'POST',enrich:true,body});
+    assert.equal(invalid.fallback,'recorded');
+    assert.match(invalid.report.verdict.cue,/halfway/);
+    assert.equal(requests,17);
     const other = '22222222-2222-4222-8222-222222222222';
     await db.exec(`reset role;insert into fitness_owners values('${other}');set role authenticated;
       select set_config('request.jwt.claim.sub','${other}',false)`);
@@ -127,7 +140,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     const otherClaim = await api.json('/rest/v1/rpc/claim_openrouter_analysis', { body: {
       analysis_kind: 'training', consent_version: 1, target_key: body.evidenceHash
     } });
-    assert.equal(otherClaim.slot, requests);
+    assert.equal(otherClaim.slot, requests-1);
     await asOwner();
     const stolenLease = await api.json('/rest/v1/rpc/next_openrouter_coaching_slot', { body: {
       target_key: body.evidenceHash, consent_version: 1, lease_id: otherClaim.lease
@@ -155,7 +168,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
         set innerHTML(markup) {
           if (markup.includes('Enable Training sharing in AI settings to get a coaching brief.')) refreshed(markup);
         },
-        querySelectorAll: () => [{ dataset: { ai: 'generate' }, addEventListener: (_, callback) => { click = callback; } }]
+        querySelectorAll: selector => selector==='[data-ai]'?[{ dataset: { ai: 'generate' }, addEventListener: (_, callback) => { click = callback; } }]:[]
       };
       const { mountCoaching } = await import('../prototypes/coaching.js');
       await mountCoaching(root);
@@ -167,7 +180,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       })]);
       assert.match(markup, /Enable Training sharing in AI settings to get a coaching brief.*?<\/p>/s);
       assert.match(markup, /Supporting evidence/);
-      assert.equal(requests, 15);
+      assert.equal(requests, 17);
     } finally {
       Object.assign(globalThis, originals);
     }

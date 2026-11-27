@@ -9,13 +9,32 @@ export function coachingContent(review){
  const {verdict,findings,charts,worthKnowing}=review.report;
  const enrichment=review.enrichment;
  const facts=new Map(review.evidence.facts.map(f=>[f.id,f]));
- const prose=text=>esc(insightText(text,review.evidence.facts,formatFact));
+ const absoluteChanges=review.report.schemaVersion==='openrouter-decision-v1';
+ const prose=text=>esc(insightText(text,review.evidence.facts,
+  fact=>formatFact(absoluteChanges&&/Change(?:Percent)?$/.test(fact.id)?{...fact,value:Math.abs(fact.value)}:fact)));
+ const weekly=['current','target','remaining','daysLeft','runShare'].map(key=>facts.get('goal.weekly.'+key));
+ const [current,target,remaining,days,share]=weekly;
+ const goal=current&&target&&remaining&&days?`<section class="ai-next" aria-label="Weekly distance goal">
+  <h4>Weekly distance goal</h4><p>${esc(formatFact(current))} of ${esc(formatFact(target))}</p>
+  <progress aria-label="Weekly distance progress" max="${target.value}" value="${Math.min(current.value,target.value)}"></progress>
+  <p>${esc(formatFact(remaining))} remaining · ${days.value===0?'Week ends today':esc(formatFact(days))+' left'}
+  ${share?' · '+esc(formatFact(share))+' classified as running':''}</p></section>`:'';
+ const overrides=refs=>[...new Set(refs)].filter(ref=>review.mapping[ref]).map(ref=>{
+  const session=review.evidence.sessions.find(s=>s.ref===ref);
+  const distance=facts.get(ref+'.distanceM');
+  const when=session?.daysAgo===0?'Today':session?.daysAgo===1?'Yesterday':session?.daysAgo+' days ago';
+  return `<label>Session ${esc(ref)} · ${esc(when)}${distance?' · '+esc(formatFact(distance)):''}
+  <select data-coaching-kind="${esc(review.mapping[ref])}">
+  <option value="">${esc(({run:'Run','walk-like':'Walk-like',fragment:'Fragment'})[session?.kind]??'Select')}</option>
+  <option value="run">Mark as run</option><option value="walk-like">Mark as walk</option>
+  <option value="auto">Use automatic classification</option></select></label>`;
+ }).join('');
  const proof=(ids,heading)=>{
   const measurements=ids.map(id=>facts.get(id)).filter(Boolean);
   const refs=[...new Set(measurements.flatMap(f=>f.sessionIds||[]))].filter(ref=>review.mapping[ref]);
   return `<details class="ai-evidence"><summary aria-label="Supporting evidence for ${prose(heading)}">Supporting evidence</summary>
-   <dl class="ai-proof">${measurements.map(f=>`<div><dt>${esc(f.label)}</dt><dd>${esc(formatFact(f))}</dd></div>`).join('')}</dl>
-   ${refs.length?`<div class="ai-source-links">${refs.map((ref,i)=>`<a href="/app.html?activity=${encodeURIComponent(review.mapping[ref])}">View cited run ${i+1}</a>`).join('')}</div>`:''}
+   <dl class="ai-proof">${measurements.map(f=>`<div><dt>${esc(f.label)}</dt><dd>${esc(formatFact(absoluteChanges&&/Change(?:Percent)?$/.test(f.id)?{...f,value:Math.abs(f.value)}:f))}</dd></div>`).join('')}</dl>
+   ${refs.length?`<div class="ai-source-links">${refs.map((ref,i)=>`<a href="/app.html?activity=${encodeURIComponent(review.mapping[ref])}">View cited session ${i+1}</a>`).join('')}</div>`:''}
   </details>`;
  };
  const comparison=chart=>`<details class="ai-evidence ai-comparison"><summary>${chartLabels[chart.type]}</summary>
@@ -27,22 +46,26 @@ export function coachingContent(review){
    const label=`Run ${i+1}${distance&&chart.type!=='distance'?' · '+formatFact(distance):''}`;
    return `<tr><th scope="row">${review.mapping[ref]?`<a href="/app.html?activity=${encodeURIComponent(review.mapping[ref])}">${esc(label)}</a>`:esc(label)}</th><td>${esc(value)}</td></tr>`;
   }).join('')}</tbody></table></details>`;
- return `<div class="ai-verdict">
+ return `${goal}<div class="ai-verdict">
    <h3 tabindex="-1">${prose(verdict.text)}</h3><p class="ai-explanation">${prose(verdict.explanation)}</p>
   </div>
   <div class="ai-next">
-   <h4><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17 17 5M7 5h10v10"/></svg>For your next run</h4>
+   <h4><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M5 17 17 5M7 5h10v10"/></svg>For your next run</h4>
    <p>${prose(verdict.nextAction)}</p>
+   ${verdict.cue?`<p><strong>Mid-run cue</strong> ${prose(verdict.cue)}</p>`: ''}
   </div>
   ${worthKnowing?`<div class="ai-knowledge"><h4>Worth knowing</h4><p>${esc(worthKnowing)}</p></div>`:''}
   ${proof(verdict.factIds,verdict.text)}
   ${findings.length?`<details class="ai-analysis ai-evidence"${review.model?' open':''}>
    <summary>Training findings</summary>
-   ${findings.map(f=>`<article><h4>${prose(f.headline)}</h4>
-    <p>${prose(f.explanation)}</p><p class="ai-action-line">${prose(f.nextAction)}</p>
+   ${findings.map(f=>`<article><h4>${prose(f.headline)} ${f.tag?`<span class="ai-finding-tag" data-tag="${esc(f.tag)}">${esc(f.tag)}</span>`:''}</h4>
+    <p>${prose(f.explanation)}</p>${f.nextAction?`<p class="ai-action-line">${prose(f.nextAction)}</p>`:''}
+    ${f.tag==='data'?overrides(f.factIds.flatMap(id=>facts.get(id)?.sessionIds??[])):''}
     ${proof(f.factIds,f.headline)}</article>`).join('')}
   </details>`:''}
   ${charts.map(comparison).join('')}
+  ${absoluteChanges&&review.evidence.sessions.some(session=>review.mapping[session.ref])?`<details class="ai-evidence"><summary>Correct a session classification</summary>
+   ${overrides(review.evidence.sessions.slice(0,6).map(session=>session.ref))}</details>`:''}
   ${enrichment?`<div class="ai-knowledge"><h4>Additional context</h4><p>${prose(enrichment.explanation)}</p><p>${prose(enrichment.nextCheck)}</p>${proof(enrichment.factIds,'Additional context')}<p>${esc(enrichment.worthKnowing)}</p></div>`:''}
   <p class="ai-fine ai-credit">Updated ${esc(new Date(review.generatedAt).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}))} · ${review.model?'OpenRouter coaching':'Run record'}</p>`;
 }

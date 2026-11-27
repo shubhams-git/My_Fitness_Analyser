@@ -8,7 +8,7 @@ import { privateHandler } from '../cloud/handler.mjs';
 import { CloudError, CloudLibrary, cloudConfig } from '../cloud/supabase.mjs';
 import { TrainingIntelligence } from '../cloud/intelligence.mjs';
 import { coach, coachingPayload, RecordedAnalysis, trainingRoutes } from '../cloud/openrouter-analysis.mjs';
-import { discomfortVerdict } from '../analysis/coaching-contract.mjs';
+import { recordedDecision } from '../analysis/coaching-decision.mjs';
 import { coachingContent } from '../prototypes/coaching-content.js';
 
 for (const file of ['.env', '.env.garmin-production']) {
@@ -29,7 +29,7 @@ for (let slot = 1; slot <= 10; slot++) {
   const id = slot === 1 ? 'OPENROUTER_API_KEY' : 'OPENROUTER_API_KEY_' + slot;
   const secret = process.env[id]?.trim();
   if (secret && ![...keys.values()].some(key => key.secret === secret)) {
-    keys.set(id, { secret, label: id + ' (••••' + (secret.length > 4 ? secret.slice(-4) : '') + ')' });
+    keys.set(id, { secret, label: id + ' (â€¢â€¢â€¢â€¢' + (secret.length > 4 ? secret.slice(-4) : '') + ')' });
   }
 }
 const pool = [...keys.keys()];
@@ -59,17 +59,17 @@ function parseJson(text) {
 async function prepare(api, model) {
   const route = trainingRoutes.find(route => route.model === model);
   if (!route) throw new RequestError('Select a website coaching model.');
-  const engine = new TrainingIntelligence(api, new CloudLibrary(api), { wholeTraining: true, durable: true });
+  const engine = new TrainingIntelligence(api, new CloudLibrary(api), { wholeTraining: true, durable: true, decisionEvidence: true });
   const context = () => engine.context();
   const analysis = new RecordedAnalysis(api, 'training', context);
   const [{ pack }, consent] = await Promise.all([context(), analysis.preference()]);
   if (!pack.content.sessions.length) throw new RequestError('Sync Garmin and load a record with a run before testing coaching.');
-  const blocked = discomfortVerdict(pack) ? 'The website uses your recorded discomfort check-in for this brief.' :
+  const blocked = pack.content.coachingDecision === 'pain' ? 'The website uses your recorded discomfort check-in for this brief.' :
     consent.enabled !== true ? 'Enable Training sharing in the website AI settings before sending.' : null;
-  const { payload, view } = coachingPayload(pack, route, { uncapped: true });
+  const { payload } = coachingPayload(pack, route, { uncapped: true });
   const body = JSON.stringify(payload);
   const fingerprint = createHash('sha256').update(JSON.stringify([api.config.owner, pack.hash, body, consent.revision])).digest('hex');
-  return { route, pack, analysis, consent, blocked, body, fingerprint, view };
+  return { route, pack, analysis, consent, blocked, body, fingerprint };
 }
 
 async function complete(api, input) {
@@ -79,7 +79,7 @@ async function complete(api, input) {
   const prepared = await prepare(api, model);
   if (prepared.fingerprint !== fingerprint) throw new RequestError('Your evidence or sharing settings changed. Reload the request preview.');
   if (prepared.blocked) throw new RequestError(prepared.blocked);
-  const { pack, route, analysis, consent, view } = prepared;
+  const { pack, route, analysis, consent } = prepared;
   const allowed = async () => {
     const latest = await analysis.preference();
     return latest.enabled === true && latest.revision === consent.revision;
@@ -95,15 +95,17 @@ async function complete(api, input) {
     if (used.has(id)) continue;
     used.add(id);
     const { secret, label } = keys.get(id);
-    const trace = { key: label };
+    const trace = { key: label, requests: [] };
     attempts.push(trace);
     const fetcher = async (url, options) => {
       if (url !== endpoint) return fetch(url, options);
-      trace.body = options.body;
+      const request = { body: options.body };
+      trace.requests.push(request);
       const response = await fetch(url, options);
       // Capture the body once so the site validator and diagnostics see the same response.
       const raw = await response.text();
-      trace.raw = raw.split(secret).join('[key redacted]');
+      trace.raw = request.raw = raw.split(secret).join('[key redacted]');
+      request.status = response.status;
       return new Response(raw || null, { status: response.status, headers: response.headers });
     };
     const { attempt, report, keyLimited } = await coach(pack, secret, fetcher, allowed, route,
@@ -111,12 +113,15 @@ async function complete(api, input) {
     Object.assign(trace, attempt);
     if (report && await allowed()) {
       reportHtml = coachingContent({
-        report, evidence: view.content, mapping: {}, generatedAt: new Date().toISOString(), model: route.model
+        report, evidence: pack.content, mapping: {}, generatedAt: new Date().toISOString(), model: route.model
       });
     }
     if (!keyLimited) break;
   }
-  return { attempts, reportHtml };
+  const fallback = !reportHtml;
+  if (fallback) reportHtml = coachingContent({ report: recordedDecision(pack), evidence: pack.content,
+    mapping: {}, generatedAt: new Date().toISOString() });
+  return { attempts, reportHtml, fallback };
 }
 
 const nonce = randomBytes(18).toString('base64');
@@ -170,7 +175,7 @@ const page = `<!doctype html>
 </style>
 <header>
   <h1>Training analysis playground</h1>
-  <p class="muted">Inspect the website’s coaching request using your synced training record.</p>
+  <p class="muted">Inspect the websiteâ€™s coaching request using your synced training record.</p>
 </header>
 <main>
   <section aria-labelledby="request-title">
@@ -229,7 +234,7 @@ let sending = false;
 let preview;
 
 function updateSend() {
-  const reason = sending ? 'Waiting for OpenRouter…'
+  const reason = sending ? 'Waiting for OpenRouterâ€¦'
     : syncStarted !== null ? 'Send will be available once Garmin sync finishes and the preview is ready.'
     : !preview ? 'Preparing the request preview. No data is being sent to OpenRouter.'
     : preview.error ? preview.error
@@ -237,7 +242,7 @@ function updateSend() {
     : !key.value ? 'Configure an OpenRouter key in .env and restart the playground.'
     : '';
   send.disabled = Boolean(reason);
-  send.textContent = sending ? 'Sending…' : 'Send coaching request';
+  send.textContent = sending ? 'Sendingâ€¦' : 'Send coaching request';
   sendStatus.textContent = reason || 'Ready to send the request shown above.';
   sendStatus.className = preview?.error || preview?.blocked ? 'error' : 'muted';
 }
@@ -325,7 +330,7 @@ async function openPlayground() {
 login.addEventListener('submit', event => {
   event.preventDefault();
   action(event.submitter, async () => {
-    source.textContent = 'Signing in…';
+    source.textContent = 'Signing inâ€¦';
     try {
       await api('login', Object.fromEntries(new FormData(login)));
       await openPlayground();
@@ -350,7 +355,7 @@ sync.onclick = () => action(sync, async () => {
   syncStatus.className = 'muted';
   const showProgress = () => {
     const seconds = Math.floor((Date.now() - syncStarted) / 1000);
-    syncStatus.textContent = 'Syncing Garmin… ' + seconds + ' s elapsed. You can still select a model and key.';
+    syncStatus.textContent = 'Syncing Garminâ€¦ ' + seconds + ' s elapsed. You can still select a model and key.';
   };
   showProgress();
   const clock = setInterval(showProgress, 1000);
@@ -379,21 +384,25 @@ function showResult(report) {
   let data;
   try { data = JSON.parse(last.raw); } catch { /* A route can fail before sending. */ }
   const route = [data?.model ?? last.model, data?.provider ?? last.provider, last.httpStatus && 'HTTP ' + last.httpStatus,
-    last.elapsedMs != null && last.elapsedMs + ' ms'].filter(Boolean).join(' · ');
+    last.elapsedMs != null && last.elapsedMs + ' ms'].filter(Boolean).join(' Â· ');
   status.className = last.error ? 'error' : 'muted';
   status.textContent = route;
   if (last.error) add(result, 'p', last.error).className = 'error';
   const usage = add(result, 'div', '', 'usage');
+  const total = Number.isFinite(last.inputTokens) && Number.isFinite(last.outputTokens) ?
+    last.inputTokens + last.outputTokens : data?.usage?.total_tokens;
   for (const [label, value] of [
-    ['Input tokens', last.inputTokens], ['Output tokens', last.outputTokens], ['Total tokens', data?.usage?.total_tokens],
+    ['Input tokens', last.inputTokens], ['Output tokens', last.outputTokens], ['Total tokens', total],
     ['Reasoning tokens', last.reasoningTokens], ['Cost (USD)', data?.usage?.cost], ['Finish reason', data?.choices?.[0]?.finish_reason]
   ]) {
     const metric = add(usage, 'div', label);
-    add(metric, 'strong', value ?? '—');
+    add(metric, 'strong', value ?? 'â€”');
   }
   if (report.reportHtml) {
     const brief = add(result, 'div', '', 'brief');
-    brief.innerHTML = report.reportHtml;
+    if (report.fallback) add(brief, 'p', 'Recorded coaching brief');
+    const content = add(brief, 'div', '');
+    content.innerHTML = report.reportHtml;
   } else if (typeof data?.choices?.[0]?.message?.content === 'string') {
     const details = add(result, 'details', '');
     add(details, 'summary', 'Unvalidated model output');
@@ -403,14 +412,18 @@ function showResult(report) {
   for (const attempt of report.attempts) {
     const details = add(result, 'details', '');
     const summary = [attempt.key, attempt.httpStatus ? 'HTTP ' + attempt.httpStatus : 'No completion response',
-      attempt.elapsedMs != null && attempt.elapsedMs + ' ms'].filter(Boolean).join(' · ');
+      attempt.elapsedMs != null && attempt.elapsedMs + ' ms'].filter(Boolean).join(' Â· ');
     add(details, 'summary', summary);
     if (attempt.error) add(details, 'p', attempt.error);
-    if (attempt.raw) add(details, 'pre', pretty(attempt.raw));
-    if (attempt.body) {
+    for (const [index, request] of attempt.requests.entries()) {
       const sent = add(details, 'details', '');
-      add(sent, 'summary', 'Exact JSON sent');
-      add(sent, 'pre', attempt.body);
+      add(sent, 'summary', (index ? 'Validation retry' : 'Model request') + (request.status ? ' · HTTP ' + request.status : ''));
+      add(sent, 'h3', 'Exact JSON sent');
+      add(sent, 'pre', request.body);
+      if (request.raw) {
+        add(sent, 'h3', 'Raw response');
+        add(sent, 'pre', pretty(request.raw));
+      }
     }
   }
 }
@@ -424,7 +437,7 @@ send.onclick = async () => {
   updateSend();
   for (const id of ['sync', 'preview', 'model', 'key', 'logout']) byId(id).disabled = true;
   status.className = 'muted';
-  status.textContent = 'Waiting for the coaching response…';
+  status.textContent = 'Waiting for the coaching responseâ€¦';
   result.replaceChildren();
   try {
     showResult(await api('send', { keyId: key.value, model: model.value, fingerprint: preview.fingerprint }));

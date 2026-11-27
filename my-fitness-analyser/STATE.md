@@ -353,6 +353,14 @@ Next action: measure cold and return visits on the owner's physical iPhone.
 ## Verification and deployment
 
 
+Training coaching now classifies movement separately from run load, derives
+weekly and event evidence, and validates structured coaching before rendering.
+Garmin recordings remain the source. The member can correct classification,
+save an upcoming event, and complete the latest run check-in from Coaching.
+Model routing uses the existing ordered free routes with provider pinning.
+Evidence, retry, fallback and owner-input flows have synthetic coverage.
+
+
 The local Training analysis playground runs with `npm run openrouter:tester`.
 It uses the signed-in Training context, Garmin sync route, coaching payload
 builder, and evidence validator. Playground sends omit the website output token
