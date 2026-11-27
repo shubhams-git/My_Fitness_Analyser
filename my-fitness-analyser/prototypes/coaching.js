@@ -27,7 +27,7 @@ function attemptDetails(attempt, attempts){
 const choices=(name,label,options,value)=>`<fieldset><legend>${label}</legend><div class="ai-chips">${options.map(([id,text])=>
  `<label><input type="radio" required name="${name}" value="${id}" ${value===id?'checked':''}> ${text}</label>`).join('')}</div></fieldset>`;
 function coachingInputs(settings){
- const {event,checkin}=settings??{};
+ const {event,checkin,hrSource}=settings??{};
  return `${checkin?`<form data-coaching-input="checkin" class="ai-next">
  <h4>How did your latest run feel?</h4>
  ${choices('breathing','Talk test',[['sentences','Full sentences'],['phrases','Short phrases'],['few-words','A few words']],checkin.answers.breathing)}
@@ -38,10 +38,15 @@ function coachingInputs(settings){
  ${['shin','knee','ankle','foot','hip','other'].map(site=>`<option value="${site}" ${site===checkin.location?'selected':''}>${site}</option>`).join('')}</select></label>
  <button class="secondary-button" type="submit">Save check-in and update analysis</button></form>`:''}
  <details class="ai-evidence"><summary>Upcoming event</summary>
- <form data-coaching-input="event"><label>Event date <input name="date" type="date" required value="${esc(event?.date)}"></label>
+ <form data-coaching-input="event"><label>Event name <input name="name" maxlength="80" value="${esc(event?.name)}"></label><label>Event date <input name="date" type="date" required value="${esc(event?.date)}"></label>
  <label>Distance (km) <input name="distance" type="number" min="0.1" max="500" step="0.001" required value="${event?event.distanceM/1000:''}"></label>
  <button class="secondary-button" type="submit">Save event</button>
- ${event?'<button type="button" class="text-button" data-ai="clear-event">Remove event</button>':''}</form></details>`;
+ ${event?'<button type="button" class="text-button" data-ai="clear-event">Remove event</button>':''}</form></details>
+ <details class="ai-evidence"><summary>Heart-rate source</summary>
+ <form data-coaching-input="hr-source"><label>Usual sensor for your recent runs <select name="source">
+ <option value="">Unknown</option>${[['wrist','Wrist'],['chest strap','Chest strap'],['mixed','Mixed']].map(([value,label])=>
+  `<option value="${value}" ${hrSource===value?'selected':''}>${label}</option>`).join('')}</select></label>
+ <button class="secondary-button" type="submit">Save heart-rate source</button></form></details>`;
 }
 export async function mountCoaching(root,{settings=false,signal}={}){
  root.classList.add('ai-space');root.id=settings?'ai-settings':'coaching';
@@ -83,7 +88,8 @@ export async function mountCoaching(root,{settings=false,signal}={}){
     if(busy)return;
     const fields=Object.fromEntries(new FormData(form)),{checkin}=state.coachingSettings??{};
     inputDraft={type:form.dataset.coachingInput,fields};
-    const data=form.dataset.coachingInput==='event'?{action:'event',event:{date:fields.date,distanceM:Math.round(Number(fields.distance)*1000)}}:
+    const data=form.dataset.coachingInput==='hr-source'?{action:'hr-source',source:fields.source||null}:
+     form.dataset.coachingInput==='event'?{action:'event',event:{name:fields.name,date:fields.date,distanceM:Math.round(Number(fields.distance)*1000)}}:
      {action:'checkin',id:checkin.id,revision:checkin.revision,answers:fields,location:fields.location};
     void act('generate',data);
    };

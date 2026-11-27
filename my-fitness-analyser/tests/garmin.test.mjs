@@ -23,3 +23,25 @@ test('ZIP extraction reads one FIT in memory and rejects corrupt/non-FIT archive
 test('Garmin client refreshes an expired token once and retries throttling without exposing bodies',async()=>{let calls=0,auth=0;const client=new GarminClient('secret',{pause:async()=>{},fetcher:async(url,options)=>{calls++;if(url.includes('token')){auth++;return new Response('test.token.jwt');}if(auth===1)return new Response('sensitive provider response',{status:401});if(calls===4)return new Response('slow',{status:429});assert.equal(options.headers.Authorization,'Bearer test.token.jwt');return new Response('{}');}});assert.deepEqual(await client.json('/activity'),{});assert.equal(auth,2);assert.equal(calls,5);const denied=new GarminClient('secret',{fetcher:async()=>new Response('private key secret',{status:403})});await assert.rejects(denied.json('/activity'),e=>!e.message.includes('secret')&&!e.message.includes('private key'));});
 test('Garmin identity updates preserve check-ins, originals and metadata through backup restore',async()=>{const library=await makeLibrary(),bytes=fit();await library.import(bytes);assert.equal(await library.importGarmin(bytes,'123',detail),'updated');let saved=await library.read();const id=Object.keys(saved.activities)[0];await library.save(id,{answers:{effort:'4',breathing:'sentences',discomfort:'none',finish:'right'}},[id]);assert.equal(await library.importGarmin(bytes,'123',detail),'unchanged');assert.equal(await library.importGarmin(fit(110),'123',{...detail,activityName:'Renamed run'}),'updated');saved=await library.read();assert.equal(Object.keys(saved.activities).length,1);assert.equal(saved.feedback[id].answers.effort,'4');assert.equal(Object.keys(saved.originals).length,2);const restored=await makeLibrary();await restored.restore(saved);const copy=await restored.read();assert.equal(copy.activities[id].provider.id,'123');assert.equal(copy.activities[id].title,'Renamed run');assert.equal(copy.activities[id].moving,50);assert.equal(copy.activities[id].date,'2026-01-01');assert.equal(copy.feedback[id].answers.effort,'4');});
 test('paginated sync is resumable after a failed file and reports unsupported activities',async()=>{const library=await makeLibrary();let failing=true;const sync=new GarminSync(library,{keyReader:async()=> 'test',clientFactory:()=>({json:async path=>path.includes('search')?(path.includes('start=0&')?Array.from({length:20},(_,i)=>({activityId:i+123,activityType:{typeKey:i?'breathwork':'running'}})) : []):detail,request:async()=>{if(failing)throw new Error('Temporary failure');return zip(fit());}})});let result=await sync.run();assert.equal(result.complete,false);assert.equal(result.failed,1);assert.equal(result.skipped,19);assert.equal((await sync.status()).lastSuccessAt,null);failing=false;result=await sync.run();assert.equal(result.complete,true);assert.equal(result.imported,1);assert.equal((await sync.status()).running,false);assert.ok((await sync.status()).lastSuccessAt);result=await sync.run();assert.equal(result.unchanged,1);assert.equal(Object.keys((await library.read()).activities).length,1);});
+
+test('Garmin sync preserves list zone times, detail effort, and documented running zone settings',async()=>{
+  const library=await makeLibrary();
+  const running={sport:'RUNNING',zone1Floor:0,zone2Floor:120,zone3Floor:140,zone4Floor:160,zone5Floor:180,
+    maxHeartRateUsed:194,lactateThresholdHeartRateUsed:173,displayName:'never persist'};
+  const session={...detail,summaryDTO:{...detail.summaryDTO,trainingEffect:3.1,anaerobicTrainingEffect:.4,activityTrainingLoad:78}};
+  const zones=Object.fromEntries([100,200,300,400,500].map((value,i)=>['hrTimeInZone_'+(i+1),value]));
+  const sync=new GarminSync(library,{recoveryAnchor:'2026-11-28',keyReader:async()=> 'test',clientFactory:()=>({
+    json: async path => path.includes('search')?[{activityId:123,activityType:{typeKey:'running'},...zones}]:
+      path.includes('heartRateZones')?[{...running,sport:'DEFAULT',maxHeartRateUsed:181},running]:
+      path.includes('activity-service')?session:[],
+    request:async()=>zip(fit())
+  })});
+  assert.equal((await sync.run()).complete,true);
+  const data=await library.read();
+  assert.deepEqual(data.garminHeartProfile,{zoneSport:'running',hrZoneFloorsBpm:[0,120,140,160,180],
+    maxHrBpm:194,lactateThresholdHrBpm:173,observedOn:'2026-11-28'});
+  assert.deepEqual(Object.values(data.activities)[0].provider.detail.coachingAnalytics,{
+    aerobicTrainingEffect:3.1,anaerobicTrainingEffect:.4,activityTrainingLoad:78,hrZoneSeconds:[100,200,300,400,500]
+  });
+  assert.equal((await sync.run()).unchanged,1);
+});

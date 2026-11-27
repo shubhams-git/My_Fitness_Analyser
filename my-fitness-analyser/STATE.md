@@ -353,6 +353,15 @@ Next action: measure cold and return visits on the owner's physical iPhone.
 ## Verification and deployment
 
 
+OpenRouter Training uses the local weekday, an optional named event, one
+calendar-week goal, and rolling 28-day load. The latest two classified runs
+carry full evidence; the other recent runs retain dates relative to today and
+check-ins. Garmin sync keeps activity-list HR zone times and detail training
+effect and load, and reads the documented heart-rate settings endpoint.
+Recovery enters the prompt only when the observed averages move beyond
+conservative thresholds. Model citations derive from prose placeholders.
+
+
 Training coaching now classifies movement separately from run load, derives
 weekly and event evidence, and validates structured coaching before rendering.
 Garmin recordings remain the source. The member can correct classification,

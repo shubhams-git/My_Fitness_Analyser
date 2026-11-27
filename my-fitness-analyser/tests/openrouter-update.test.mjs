@@ -72,11 +72,11 @@ test('Update Analysis rotates directly through configured keys on every explicit
     return Response.json({ provider: primary ? 'Nvidia' : 'Particle AI', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
       finish_reason: 'stop', message: { content: JSON.stringify({
         headline: 'Repeat a familiar loop',
-        explanation: 'Your log covers {history.runs} runs. You have complete check-ins for {history.checkedRuns}.',
+        explanation: 'Your recent run covers {s01.distanceM}. Use that distance for a repeatable comparison.',
         nextAction: 'Repeat a familiar loop and note how your opening effort compares.',
         cue: 'If you cannot speak a full sentence at halfway, ease off.',
-        signalFactId: 'history.runs',
-        evidenceFactIds: ['history.runs','history.checkedRuns'],
+        signalFactId: 's01.distanceM',
+        evidenceFactIds: ['s01.distanceM','s01.daysAgo'],
         findings: []
       }) }
     }] });

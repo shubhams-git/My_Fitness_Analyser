@@ -1,3 +1,4 @@
+import {activityCoachingAnalytics,fetchGarminHeartProfile} from './garmin-coaching.mjs';
 import {supportedGarminKind} from './activity-kind.js';
 import { readFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
@@ -65,9 +66,14 @@ export class GarminSync {
       for(let start=0;start<1000;start+=20){
         const page=await client.json(`/activitylist-service/activities/search/activities?start=${start}&limit=20`);if(!Array.isArray(page))throw new Error('Garmin returned an unexpected activity list.');
         if(start===0&&this.recoveryAnchor){
-          const feeds=await fetchGarminRecovery(client,this.recoveryAnchor);
+          const [feeds,heartProfile]=await Promise.all([
+            fetchGarminRecovery(client,this.recoveryAnchor),fetchGarminHeartProfile(client)
+          ]);
           try{
-            await this.library.mutate(data=>{data.garminRecovery=mergeGarminRecovery(data.garminRecovery,feeds);});
+            await this.library.mutate(data=>{
+              data.garminRecovery=mergeGarminRecovery(data.garminRecovery,feeds);
+              if(heartProfile)data.garminHeartProfile={...heartProfile,observedOn:this.recoveryAnchor};
+            });
             result.recovery=Object.fromEntries(Object.entries(feeds).map(([domain,feed])=>[domain,feed.state]));
           }catch{result.recovery={storage:'unavailable'};}
         }
@@ -75,7 +81,7 @@ export class GarminSync {
           const id=String(item.activityId);if(!/^[1-9]\d{0,15}$/.test(id)||!Number.isSafeInteger(Number(id)))throw new Error('Garmin returned an invalid activity identity.');if(seen.has(id))continue;seen.add(id);result.seen++;
           if(this.cutoff&&(!/^\d{4}-\d{2}-\d{2}/.test(item.startTimeLocal||'')||item.startTimeLocal.slice(0,10)<this.cutoff)){result.skipped++;continue;}
           if(!supportedGarminKind(item.activityType?.typeKey)){result.skipped++;continue;}
-          try{const detail=await client.json(`/activity-service/activity/${id}`),bytes=fitFromZip(await client.request(`/download-service/files/activity/${id}`,{binary:true}));const outcome=await this.library.importGarmin(bytes,id,detail);result[outcome]++;}
+          try{const detail=await client.json(`/activity-service/activity/${id}`),bytes=fitFromZip(await client.request(`/download-service/files/activity/${id}`,{binary:true}));const coachingAnalytics=activityCoachingAnalytics(detail.summaryDTO,item);const outcome=await this.library.importGarmin(bytes,id,{...detail,coachingAnalytics});result[outcome]++;}
           catch(e){result.failed++;result.errors.push({activityId:id,message:e.message});}
         }
         if(page.length<20){exhausted=true;break;}

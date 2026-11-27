@@ -65,12 +65,20 @@ export async function privateHandler(request,response,route,{configReader=cloudC
       const input=JSON.parse((await readBody(request,4096)).toString())||{};
       if(input.action==='event'){
         const event=input.event;
+        const name=typeof event?.name==='string'?event.name.trim():'';
+        if(name.length>80||/[<>\r\n]/.test(name))throw new CloudError(400,'Use a single event name of up to 80 characters.');
         if(event!==null&&(!/^\d{4}-\d{2}-\d{2}$/.test(event?.date||'')||
           !Number.isFinite(Date.parse(event.date))||new Date(event.date).toISOString().slice(0,10)!==event.date||
           !Number.isInteger(event.distanceM)||event.distanceM<100||event.distanceM>500000))
           throw new CloudError(400,'Enter an event date and a distance from 0.1 to 500 km.');
         await library.mutate(data=>{
-          data.coachingPreferences={...data.coachingPreferences,event:event&&{date:event.date,distanceM:event.distanceM}};
+          data.coachingPreferences={...data.coachingPreferences,event:event&&{date:event.date,distanceM:event.distanceM,...(name?{name}:{})}};
+        });
+      }else if(input.action==='hr-source'){
+        if(![null,'wrist','chest strap','mixed'].includes(input.source))
+          throw new CloudError(400,'Choose a heart-rate source from the list.');
+        await library.mutate(data=>{
+          data.coachingPreferences={...data.coachingPreferences,hrSource:input.source};
         });
       }else if(input.action==='kind'||input.action==='checkin'){
         const data=await library.read();

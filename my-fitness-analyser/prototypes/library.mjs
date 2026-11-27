@@ -6,7 +6,7 @@ import { timeBlocks,observation,ANALYSIS_VERSION } from './data.mjs';
 import { mergeMass,restoreMass,massDigest } from './mass.mjs';
 
 const finite=x=>Number.isFinite(x)?x:null;
-const providerSignature=d=>JSON.stringify([d?.activityName,d?.activityTypeDTO?.typeKey,...['distance','duration','elapsedDuration','movingDuration','averageHR','maxHR','elevationGain','startTimeLocal','startTimeGMT'].map(k=>d?.summaryDTO?.[k])]);
+const providerSignature=d=>JSON.stringify([d?.activityName,d?.activityTypeDTO?.typeKey,d?.coachingAnalytics,...['distance','duration','elapsedDuration','movingDuration','averageHR','maxHR','elevationGain','startTimeLocal','startTimeGMT'].map(k=>d?.summaryDTO?.[k])]);
 export function applyGarmin(activity,id,detail,fetchedAt=new Date().toISOString()){
   const s=detail.summaryDTO||{};
   if(detail.activityId!=null&&String(detail.activityId)!==String(id))throw new Error('Garmin detail did not match the requested activity.');

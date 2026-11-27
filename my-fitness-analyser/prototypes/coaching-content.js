@@ -1,6 +1,6 @@
 import { insightText,reportHasSupportedLimits } from './insight-format.js';
 export const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export function formatFact(f){const v=f?.value;if(!Number.isFinite(v))return 'Unavailable';if(f.unit==='zone')return 'Zone '+Math.round(v);if(f.unit==='%')return new Intl.NumberFormat('en-AU',{maximumFractionDigits:1}).format(v)+'%';if(f.unit==='s/km'){const n=Math.round(Math.abs(v));return (v<0?'−':'')+Math.floor(n/60)+':'+String(n%60).padStart(2,'0')+' /km';}if(f.unit==='m')return new Intl.NumberFormat('en-AU',{maximumFractionDigits:2}).format(v/1000)+' km';if(f.unit==='s'){const n=Math.round(v);return Math.floor(n/60)+':'+String(n%60).padStart(2,'0');}return new Intl.NumberFormat('en-AU',{maximumFractionDigits:1}).format(v)+(f.unit==='count'?'':f.unit==='bpm'?' bpm':f.unit==='spm'?' spm':f.unit==='/10'?' /10':' '+f.unit);}
+export function formatFact(f){const v=f?.value;if(!Number.isFinite(v))return 'Unavailable';if(f.unit==='zone')return 'Zone '+Math.round(v);if(f.unit==='days')return v+' '+(v===1?'day':'days');if(f.unit==='%')return new Intl.NumberFormat('en-AU',{maximumFractionDigits:1}).format(v)+'%';if(f.unit==='s/km'){const n=Math.round(Math.abs(v));return (v<0?'−':'')+Math.floor(n/60)+':'+String(n%60).padStart(2,'0')+' /km';}if(f.unit==='m')return new Intl.NumberFormat('en-AU',{maximumFractionDigits:2}).format(v/1000)+' km';if(f.unit==='s'){const n=Math.round(v);return Math.floor(n/60)+':'+String(n%60).padStart(2,'0');}return new Intl.NumberFormat('en-AU',{maximumFractionDigits:1}).format(v)+(f.unit==='count'?'':f.unit==='bpm'?' bpm':f.unit==='spm'?' spm':f.unit==='/10'?' /10':' '+f.unit);}
 const chartLabels={pace:'Pace comparison',distance:'Distance comparison',heart_rate:'Heart-rate comparison'};
 const chartFacts={pace:'paceSPerKm',distance:'distanceM',heart_rate:'hrBpm'};
 
@@ -9,7 +9,7 @@ export function coachingContent(review){
  const {verdict,findings,charts,worthKnowing}=review.report;
  const enrichment=review.enrichment;
  const facts=new Map(review.evidence.facts.map(f=>[f.id,f]));
- const absoluteChanges=review.report.schemaVersion==='openrouter-decision-v1';
+ const absoluteChanges=/^openrouter-decision-v[12]$/.test(review.report.schemaVersion);
  const prose=text=>esc(insightText(text,review.evidence.facts,
   fact=>formatFact(absoluteChanges&&/Change(?:Percent)?$/.test(fact.id)?{...fact,value:Math.abs(fact.value)}:fact)));
  const weekly=['current','target','remaining','daysLeft','runShare'].map(key=>facts.get('goal.weekly.'+key));
@@ -55,7 +55,7 @@ export function coachingContent(review){
    ${verdict.cue?`<p><strong>Mid-run cue</strong> ${prose(verdict.cue)}</p>`: ''}
   </div>
   ${worthKnowing?`<div class="ai-knowledge"><h4>Worth knowing</h4><p>${esc(worthKnowing)}</p></div>`:''}
-  ${proof(verdict.factIds,verdict.text)}
+  ${proof(verdict.evidenceFactIds??verdict.factIds,verdict.text)}
   ${findings.length?`<details class="ai-analysis ai-evidence"${review.model?' open':''}>
    <summary>Training findings</summary>
    ${findings.map(f=>`<article><h4>${prose(f.headline)} ${f.tag?`<span class="ai-finding-tag" data-tag="${esc(f.tag)}">${esc(f.tag)}</span>`:''}</h4>

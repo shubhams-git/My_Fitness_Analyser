@@ -83,7 +83,10 @@ export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],g
  const eligible=data.sessions.filter(s=>(!decisionEvidence||s.date<=anchor)&&(s.run||decisionEvidence&&s.kind==='walk')&&(!wholeTraining||s.garminOutdoor||decisionEvidence&&s.sourceKind==='garmin'&&s.environment==='outdoor'));
  const classifications=new Map(decisionEvidence?eligible.map(s=>[s.id,coachingKind(s,library.activities[s.id],library.coachingPreferences?.kinds?.[s.id])]):[]);
  const runs=eligible.filter(s=>!decisionEvidence||classifications.get(s.id)==='run');
- const selected=eligible.slice(0,wholeTraining?(includeRecovery?24:12):60),facts=[],mapping={};
+ const detailRuns=new Set(runs.slice(0,2).map(s=>s.id));
+ const recentRuns=new Set(runs.filter(s=>Date.parse(anchor)-Date.parse(s.date)<28*86400000).map(s=>s.id));
+ const selected=decisionEvidence?eligible.filter((s,index)=>index<24||recentRuns.has(s.id)||detailRuns.has(s.id)):
+  eligible.slice(0,wholeTraining?(includeRecovery?24:12):60),facts=[],mapping={};
  const add=(id,label,value,unit,sessionIds=[])=>{if(Number.isFinite(value))facts.push({id,label,value,unit,sessionIds});};
  add('history.runs','Imported runs',runs.length,'count');
  if(runs.some(s=>s.distanceM!==null))add('history.distance','Imported running distance',runs.reduce((n,s)=>n+(s.distanceM??0),0),'m');
@@ -160,12 +163,12 @@ export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],g
    if(timedDays.length)add('workouts.'+key+'.duration','Recorded '+kind+' time in the last fourteen days',timedDays.reduce((sum,row)=>sum+row.durationS,0),'s');
   }
  }
- if(decisionEvidence)addCoachingDecisionEvidence(content,{library,data,anchor,selected,classifications,add});
+ if(decisionEvidence)addCoachingDecisionEvidence(content,{library,data,anchor,selected,classifications,detailRuns,add});
  const hash=evidenceHash(content);
  const latest=decisionEvidence?selected.find(s=>classifications.get(s.id)==='run'):null;
  const check=latest&&library.feedback[latest.id];
  const coachingSettings=decisionEvidence?{
-  event:library.coachingPreferences?.event??null,
+  event:library.coachingPreferences?.event??null,hrSource:library.coachingPreferences?.hrSource??null,
   checkin:latest&&(!check?.answers?.breathing||!check?.answers?.finish||!check?.answers?.discomfort)?
     {id:latest.id,revision:check?.revision??0,answers:check?.answers??{},location:check?.location??null}:null
  }:null;

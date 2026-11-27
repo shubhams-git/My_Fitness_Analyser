@@ -1,5 +1,6 @@
+import { activityCoachingAnalytics } from '../prototypes/garmin-coaching.mjs';
 import { distanceAxis } from '../prototypes/activity-analysis.js';
-import { weekStart, shiftDay } from '../prototypes/goal-model.js';
+import { shiftDay } from '../prototypes/goal-model.js';
 
 const average = values => values.reduce((sum, value) => sum + value, 0) / values.length;
 const distance = sessions => sessions.reduce((sum, session) => sum + (session.distanceM ?? 0), 0);
@@ -42,16 +43,48 @@ function halfMeasurements(activity) {
   });
 }
 
-export function addCoachingDecisionEvidence(content, { library, data, anchor, selected, classifications, add }) {
+export function addCoachingDecisionEvidence(content, { library, data, anchor, selected, classifications, detailRuns, add }) {
   const candidates = data.sessions.filter(s => classifications.has(s.id) && s.date <= anchor);
   const runs = candidates.filter(s => classifications.get(s.id) === 'run');
   const refsById = new Map(selected.map((s, i) => [s.id, content.sessions[i].ref]));
   const facts = new Map(content.facts.map(fact => [fact.id, fact]));
+  content.today = new Intl.DateTimeFormat('en-AU',{weekday:'short',timeZone:'UTC'}).format(new Date(anchor));
+  const devices = new Set();
   for (const [index, session] of selected.entries()) {
     const row = content.sessions[index];
     row.kind = classifications.get(session.id);
-    if (row.kind !== 'run' || session.distanceM < 3000) continue;
-    const [first, second] = halfMeasurements(library.activities[session.id]);
+    if (row.kind !== 'run') continue;
+    const ref = row.ref, activity = library.activities[session.id], detail = activity?.provider?.detail;
+    const answers = library.feedback[session.id]?.answers;
+    const effort = Number(answers?.effort);
+    if (Number.isInteger(effort) && effort >= 1 && effort <= 10) row.effort = effort;
+    add(ref + '.daysAgo', 'Days since the run', row.daysAgo, 'days', [ref]);
+    if (!detailRuns.has(session.id)) continue;
+    if (['Forerunner 965','Forerunner 255 Music'].includes(activity?.device)) devices.add(activity.device);
+    add(ref + '.maxHrBpm', 'Peak recorded heart rate', activity?.maxHr, 'bpm', [ref]);
+    const analytics = { ...activityCoachingAnalytics(detail?.summaryDTO), ...detail?.coachingAnalytics };
+    for (const [name, label, unit] of [
+      ['aerobicTrainingEffect','Garmin aerobic training effect','/5'],
+      ['anaerobicTrainingEffect','Garmin anaerobic training effect','/5'],
+      ['activityTrainingLoad','Garmin activity training load','points']
+    ]) add(ref + '.' + name, label, analytics[name], unit, [ref]);
+
+    const reviewed = session.zones?.heart;
+    const provider = analytics.hrZoneSeconds;
+    const garminZones = Array.isArray(provider) && provider.length === 5 &&
+      provider.every(n => Number.isFinite(n) && n >= 0) && provider.some(n => n > 0);
+    const seconds = garminZones ? provider : reviewed?.bins?.map(bin => bin.seconds);
+    const measuredSeconds = seconds?.reduce((sum, value) => sum + value, 0);
+    if (measuredSeconds > 0 && seconds.length === 5) {
+      row.hrZoneSource = garminZones ? 'Garmin activity zones' : 'app-configured zones';
+      add(ref + '.hrZoneMeasuredSeconds', 'Heart-rate time classified into zones', measuredSeconds, 's', [ref]);
+      for (const [name, values] of [['easy',seconds.slice(0,2)],['steady',seconds.slice(2,3)],['hard',seconds.slice(3)]])
+        add(ref + '.' + name + 'ZonePct', 'Share of Garmin or app zoned time in ' + name + ' bucket',
+          values.reduce((sum,value)=>sum+value,0) / measuredSeconds * 100, '%', [ref]);
+    }
+    if (!garminZones && reviewed?.boundaries) row.hrZoneBoundariesBpm = reviewed.boundaries;
+    if (session.distanceM < 3000) continue;
+    const [first, second] = halfMeasurements(activity);
     if (!first || !second) continue;
     for (const [name, measurements] of [['firstHalf', first], ['secondHalf', second]]) {
       add(row.ref + '.' + name + 'Pace', name === 'firstHalf' ? 'First-half pace' : 'Second-half pace', measurements.pace, 's/km', [row.ref]);
@@ -66,36 +99,57 @@ export function addCoachingDecisionEvidence(content, { library, data, anchor, se
   if (paces.length) add('history.medianRunPace', 'Median recorded run pace', average(paces.slice(Math.floor((paces.length - 1) / 2), Math.floor(paces.length / 2) + 1)), 's/km');
   const measured = runs.map(s => s.distanceM).filter(Number.isFinite);
   if (measured.length) add('history.longestRun', 'Longest recorded run', Math.max(...measured), 'm');
-  const finishes = content.sessions.filter(s => s.kind === 'run' && facts.get(s.ref + '.splitChange')?.value < 0);
-  if (finishes.length) add('pattern.fasterFinishes', 'Detailed runs that finished faster than they opened', finishes.length, 'count', finishes.map(s => s.ref));
-  const checked = runs.filter(s => s.checkinComplete).length;
-  add('history.checkedRuns', 'Classified runs with a complete check-in', checked, 'count');
-
-  const monday = weekStart(anchor);
-  for (const [name, from, through] of [['current', monday, anchor], ['previous', shiftDay(monday, -7), shiftDay(monday, -1)]]) {
-    const week = candidates.filter(s => s.date >= from && s.date <= through);
-    if (!week.length) continue;
-    for (const [kind, suffix] of [['run', 'runDistance'], ['walk-like', 'walkLikeDistance']]) {
-      const group = week.filter(s => classifications.get(s.id) === kind);
-      if (name === 'previous' && kind === 'run' && !group.length) continue;
-      add('calendarWeek.' + name + '.' + suffix, name + ' calendar week ' + kind + ' distance', distance(group), 'm');
-    }
+  const detailRefs = new Set([...detailRuns].map(id => refsById.get(id)));
+  const visibleRuns = content.sessions.filter(s => s.kind === 'run' && (s.daysAgo < 28 || detailRefs.has(s.ref)));
+  const splitRuns = visibleRuns.filter(s => facts.has(s.ref + '.splitChange'));
+  const finishes = splitRuns.filter(s => facts.get(s.ref + '.splitChange').value < 0);
+  if (splitRuns.length) {
+    add('pattern.splitRuns', 'Runs with measured opening and closing kilometres in this packet', splitRuns.length, 'count');
+    add('pattern.fasterFinishes', 'Runs in this packet that closed faster than they opened', finishes.length, 'count', finishes.map(s => s.ref));
+  }
+  const athlete = devices.size === 1 ? { device:[...devices][0] } : {};
+  const profile = library.garminHeartProfile;
+  const profileAge = (Date.parse(anchor)-Date.parse(profile?.observedOn))/86400000;
+  if (profileAge >= 0 && profileAge < 28) {
+    athlete.hrProfileSource = 'Last synced Garmin ' + profile.zoneSport + ' settings; historical zones can differ';
+    if (profile.hrZoneFloorsBpm) athlete.hrZoneFloorsBpm = profile.hrZoneFloorsBpm;
+    add('athlete.maxHrBpm','Max heart rate used by Garmin settings',profile.maxHrBpm,'bpm');
+    add('athlete.lactateThresholdHrBpm','Lactate threshold heart rate used by Garmin settings',profile.lactateThresholdHrBpm,'bpm');
+  }
+  const hrSource = library.coachingPreferences?.hrSource;
+  if (['wrist','chest strap','mixed'].includes(hrSource)) athlete.hrSource = hrSource;
+  if (Object.keys(athlete).length) content.athlete = athlete;
+  for (const [domain, key, unit, threshold] of [
+    ['sleep','sleepS','s',1800], ['hrv','overnightMs','ms',8], ['wellness','restingHrBpm','bpm',5]
+  ]) {
+    const values = (start,end) => Array.from({length:end-start},(_,i)=>
+      library.garminRecovery?.[domain]?.days?.[shiftDay(anchor,-(i+start))]?.[key]).filter(Number.isFinite);
+    const recent = values(1,8), baseline = values(8,29);
+    if (recent.length < 4 || baseline.length < 10) continue;
+    const current = average(recent), prior = average(baseline);
+    if (Math.abs(current-prior) < Math.max(threshold, domain==='hrv'?prior*.15:0)) continue;
+    add('recoveryShift.'+key+'.recent', 'Recent completed seven-day mean', current, unit);
+    add('recoveryShift.'+key+'.baseline', 'Prior observed baseline mean', prior, unit);
+    add('recoveryShift.'+key+'.observedChange', 'Recent mean minus baseline', current-prior, unit);
   }
   if (content.goalContext.weekly) {
     const goal = data.goals.weekly;
     const counted = candidates.filter(s => goal.sessionIds.includes(s.id));
-    const runOnly = distance(counted.filter(s => classifications.get(s.id) === 'run'));
+    const runOnly = Math.min(goal.done, Math.round(distance(counted.filter(s => classifications.get(s.id) === 'run'))));
     const walkLike = counted.filter(s => classifications.get(s.id) === 'walk-like');
-    add('goal.weekly.walkLikeCurrent', 'Weekly goal distance classified as walk-like', distance(walkLike), 'm',
+    const walkOnly = Math.min(goal.done-runOnly, Math.round(distance(walkLike)));
+    add('goal.weekly.walkLikeCurrent', 'Weekly goal distance classified as walk-like', walkOnly, 'm',
       walkLike.map(s => refsById.get(s.id)).filter(Boolean));
     add('goal.weekly.runOnlyCurrent', 'Weekly goal distance classified as running', runOnly, 'm');
+    add('goal.weekly.otherCurrent', 'Remaining portion of counted goal distance, including fragments',
+      goal.done-runOnly-walkOnly, 'm');
     if (goal.done > 0) add('goal.weekly.runShare', 'Share of weekly goal progress classified as running', runOnly / goal.done * 100, '%');
     if (goal.daysLeft > 0) add('goal.weekly.neededPerDay', 'Remaining distance per day after today', goal.remaining / goal.daysLeft, 'm');
   }
   const event = library.coachingPreferences?.event;
   const daysAway = Math.round((Date.parse(event?.date) - Date.parse(anchor)) / 86400000);
   if (daysAway >= 0 && Number.isFinite(event?.distanceM)) {
-    content.goalContext.event = { distanceM: event.distanceM, daysAway };
+    content.goalContext.event = { ...(event.name?{name:event.name}:{}), distanceM: event.distanceM, daysAway };
     add('goal.event.distance', 'Upcoming event distance', event.distanceM, 'm');
     add('goal.event.daysAway', 'Days until the event', daysAway, 'days');
   }
