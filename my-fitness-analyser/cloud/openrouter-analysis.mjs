@@ -1,4 +1,4 @@
-import { decisionPrompt, decisionReport, decisionSchema, providerEvidence, recordedDecision, validateDecision } from '../analysis/coaching-decision.mjs';
+import { decisionPrompt, decisionReport, coachingResponseSchema, providerEvidence, recordedDecision, validateDecision } from '../analysis/coaching-decision.mjs';
 import { createHash } from 'node:crypto';
 import { assembleEnrichment, enrichmentRequest, ENRICHMENT_INSTRUCTIONS, ENRICHMENT_VERSION, recordedEnrichment } from '../analysis/report-enrichment.mjs';
 import { OPENROUTER_DISCLOSURE } from '../prototypes/analysis-consent.js';
@@ -14,7 +14,7 @@ const routeCache = new WeakMap();
 
 const ernieRoute = { model, provider, reasoning: { effort: 'low', exclude: true } };
 export const trainingRoutes = [
-  { model: 'nvidia/nemotron-3.5-super-vl:free', provider: 'nvidia', providerName: 'Nvidia' },
+  { model: 'nvidia/nemotron-3.5-super-vl:free', provider: 'nvidia', providerName: 'Nvidia', reasoning: { max_tokens: 2500 } },
   { model: 'particle-ai/particle-1:free', provider: 'particle-ai/us', providerName: 'Particle AI' },
   { ...ernieRoute, providerName: 'Baidu' }
 ];
@@ -104,7 +104,7 @@ export function coachingPayload(pack, route = trainingRoutes[0], { uncapped = fa
       { role: 'system', content: decisionPrompt },
       { role: 'user', content: JSON.stringify(input) }
     ],
-    response_format: { type: 'json_schema', json_schema: { name: 'training_coaching_brief', strict: true, schema: decisionSchema } }
+    response_format: { type: 'json_schema', json_schema: { name: 'training_coaching_brief', strict: true, schema: coachingResponseSchema(facts, pack.content.coachingDecision) } }
   };
   return { payload, facts };
 }
@@ -116,13 +116,15 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
   const started = performance.now();
   const signal = AbortSignal.timeout(timeout);
   const failed = error => ({ attempt: { ...attempt, error, elapsedMs: Math.round(performance.now() - started) } });
-  let correction;
+  let correction, rejectedDraft;
   try {
     if (!await eligibleRoute(fetcher, AbortSignal.any([signal, AbortSignal.timeout(5000)]), route))
       return failed('This free coaching route is unavailable.');
     for (let index = 0; index < 2; index++) {
       if (!await allowed()) return failed('Training sharing changed while preparing the request.');
-      const body = correction ? { ...payload, messages: [...payload.messages, { role: 'user', content: correction }] } : payload;
+      const body = correction ? { ...payload, messages: [...payload.messages,
+        ...(rejectedDraft ? [{role:'assistant',content:rejectedDraft}] : []),
+        {role:'user',content:correction}] } : payload;
       const response = await fetcher(root + '/chat/completions', {
         method: 'POST', redirect: 'error', signal,
         headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
@@ -151,13 +153,15 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
       if (choice?.finish_reason !== 'stop') return failed('The model stopped before completing the brief.');
       try {
         let decoded;
-        try { decoded = JSON.parse(choice.message.content); }
+        const draft = choice?.message?.content;
+        rejectedDraft = typeof draft === 'string' && draft.length <= 12000 ? draft : undefined;
+        try { decoded = JSON.parse(draft); }
         catch { throw new Error('Return a single valid JSON object.'); }
         const decision = validateDecision(decoded, facts, pack.content.coachingDecision);
         attempt.elapsedMs = Math.round(performance.now() - started);
         return { attempt, decision, report: decisionReport(decision, pack.hash) };
       } catch (error) {
-        correction = 'The response failed validation: ' + error.message + ' Generate a corrected brief from the original evidence.';
+        correction = 'The response failed validation: ' + error.message + ' Correct the rejected draft using the original evidence. Keep valid content and return the full corrected JSON.';
       }
     }
     return { ...failed(correction), validationFailed: true };
@@ -190,7 +194,7 @@ export class RecordedAnalysis {
     return this.api.json('/rest/v1/rpc/' + rpc, { method: 'POST', body: { allow_analysis: enabled, disclosure: this.disclosure } });
   }
   fingerprint(hash) {
-    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v3' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
+    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v4' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
   }
   async status({ settings = false, summary = false } = {}) {
     const consent = await this.preference().catch(() => ({ enabled: null, revision: 0, disclosureVersion: this.disclosure }));

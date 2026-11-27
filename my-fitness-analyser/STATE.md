@@ -353,6 +353,14 @@ Next action: measure cold and return visits on the owner's physical iPhone.
 ## Verification and deployment
 
 
+OpenRouter coaching constrains the primary fact to the app's decision,
+provides exact field-level validation feedback, and retries with the
+rejected assistant draft. The model packet contains at most ten detailed
+runs. Very short starts under 250 m and under 120 s without explicit intent
+or feedback are excluded from coaching session counts and rolling load
+volume. The saved Garmin records and weekly goal credit are preserved.
+
+
 Garmin native running activities now count in full for weekly mileage and
 OpenRouter running volume, including treadmill and HR-capped run/walk.
 Coaching uses a member-selected intent and measured zone time separately.

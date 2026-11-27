@@ -55,11 +55,15 @@ test('Update Analysis rotates directly through configured keys on every explicit
     ] } });
     const slot = requests++;
     const request = JSON.parse(options.body);
-    const retry = request.messages.length === 3;
+    const retry = request.messages.length === 4;
     assert.equal(options.headers.authorization, 'Bearer ' + keys[(slot - Number(retry)) % keys.length]);
-    if (retry) assert.match(request.messages.at(-1).content,/failed validation/);
+    if (retry) {
+      assert.deepEqual(request.messages.at(-2),{role:'assistant',content:'{}'});
+      assert.match(request.messages.at(-1).content,/failed validation/);
+    }
     const primary = request.model === 'nvidia/nemotron-3.5-super-vl:free';
     if (scenario !== 'fallback' || slot < 4) assert.ok(primary);
+    if(primary)assert.deepEqual(request.reasoning,{max_tokens:2500});
     assert.deepEqual(request.provider.max_price, { prompt: 0, completion: 0, request: 0 });
     assert.doesNotMatch(JSON.stringify(request), /garminRecovery|coordinates|2026-\d\d-\d\d/);
     assert.equal(request.temperature, 0.3);

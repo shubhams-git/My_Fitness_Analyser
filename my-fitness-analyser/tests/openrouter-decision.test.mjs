@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { coachingEvidence } from '../analysis/coaching-evidence.mjs';
-import { decisionReport, providerEvidence, recordedDecision, validateDecision } from '../analysis/coaching-decision.mjs';
+import { coachingResponseSchema, decisionReport, providerEvidence, recordedDecision, validateDecision } from '../analysis/coaching-decision.mjs';
 import { syntheticCoachingFixture } from '../scripts/synthetic-coaching.mjs';
 import { coachingContent } from '../prototypes/coaching-content.js';
 
@@ -107,14 +107,14 @@ test('coaching input persists an owner event and run intent and keeps existing c
   assert.deepEqual(record.feedback[id].answers,answers);
 });
 
-test('tiers keep all recent run check-ins and derive citations beyond the displayed picks', () => {
+test('the latest ten runs keep their check-ins and citations extend past the displayed picks', () => {
   const sessions = [0,5,10,17,18,19,20,21,22,23,24,32].map((daysAgo,i)=>({ref:'s'+String(i+1).padStart(2,'0'),kind:'run',daysAgo,effort:i+1}));
   const facts = sessions.flatMap(({ref,daysAgo})=>[
     {id:ref+'.distanceM',value:3000,unit:'m'}, {id:ref+'.daysAgo',value:daysAgo,unit:'days'},
     {id:ref+'.maxHrBpm',value:180,unit:'bpm'}, {id:ref+'.activityTrainingLoad',value:75,unit:'points'}
   ]);
   const packet = providerEvidence({sessions,facts,goalContext:{},coachingDecision:'pattern',today:'Sat'});
-  assert.deepEqual(packet.input.sessions.map(s=>[s.daysAgo,s.checkin.effort]),sessions.slice(0,11).map(s=>[s.daysAgo,s.effort]));
+  assert.deepEqual(packet.input.sessions.map(s=>[s.daysAgo,s.checkin.effort]),sessions.slice(0,10).map(s=>[s.daysAgo,s.effort]));
   assert.match(packet.input.facts,/s02.activityTrainingLoad/);
   assert.doesNotMatch(packet.input.facts,/s11.maxHrBpm|s12/);
   const value={
@@ -129,4 +129,46 @@ test('tiers keep all recent run check-ins and derive citations beyond the displa
   assert.equal(report.verdict.evidenceFactIds.length,2);
   assert.equal(report.verdict.factIds.length,5);
   assert.deepEqual(report.findings[0].factIds,['s01.activityTrainingLoad']);
+});
+
+test('weekly coaching diagnoses individual failures from completed model drafts', () => {
+  const facts=[
+    {id:'goal.weekly.remaining',value:6022,unit:'m'}, {id:'goal.weekly.daysLeft',value:1,unit:'days'},
+    {id:'load.recorded7d',value:224,unit:'points'}, {id:'s02.hrBpm',value:160,unit:'bpm'}
+  ];
+  const valid={
+    headline:'Keep the next run aerobic',
+    explanation:'You have {goal.weekly.remaining} left. The week ends in {goal.weekly.daysLeft}.',
+    nextAction:'Let breathing guide the effort. Turn back if keeping it steady takes work.',
+    cue:'Ease off if you cannot finish a sentence.',
+    signalFactId:'goal.weekly.remaining',evidenceFactIds:['goal.weekly.remaining','load.recorded7d'],findings:[]
+  };
+  assert.equal(validateDecision(valid,facts,'weekly'),valid);
+  assert.deepEqual(coachingResponseSchema(facts,'weekly').properties.signalFactId.enum,
+    ['goal.weekly.remaining','goal.weekly.daysLeft']);
+  assert.throws(()=>validateDecision({...valid,signalFactId:'load.recorded7d',
+    evidenceFactIds:['load.recorded7d','goal.weekly.remaining']},facts,'weekly'),/goal.weekly.*load.recorded7d/);
+  assert.throws(()=>validateDecision({...valid,explanation:'Garmin labeled this VO2max. You have {goal.weekly.remaining} left.'},facts,'weekly'),/explanation: Bare numeric text "VO2max"/);
+  assert.throws(()=>validateDecision({...valid,explanation:'You have {goal.weekly.remaining} left. The week ends in {goal.weekly.daysLeft} day.'},facts,'weekly'),/Redundant unit "day"/);
+  assert.throws(()=>validateDecision({...valid,nextAction:'Keep heart rate near or below {s02.hrBpm}.'},facts,'weekly'),/not a target ceiling/);
+  assert.throws(()=>validateDecision({...valid,cue:'If sleep is worse than baseline, ease off.'},facts,'weekly'),/Sleep comparisons need/);
+  assert.throws(()=>validateDecision({...valid,findings:[{tag:'watch',title:'watch',body:valid.explanation}]},facts,'weekly'),/findings.title/);
+});
+
+test('accidental starts stay in the record and out of coaching volume while deliberate short runs remain', () => {
+  const anchor='2026-11-28';
+  const library={activities:{},feedback:{},coachingPreferences:{intents:{short:'easy_z2'}}};
+  for(const [id,distance,timer] of [['micro',6,20],['short',71,70],['longer',80,120],['regular',3019,1800]]){
+    library.activities[id]={id,date:anchor,sport:'Run',source:'Garmin Connect',distance,timer,
+      provider:{id,detail:{activityTypeDTO:{typeKey:'running'}}}};
+  }
+  const goalVersions=[{kind:'weekly-distance',effectiveFrom:'2026-11-23',target:20000,revision:1}];
+  const pack=coachingEvidence(library,{anchor,decisionEvidence:true,strengthEntries:[],goalVersions});
+  const facts=Object.fromEntries(pack.content.facts.map(f=>[f.id,f.value]));
+  assert.equal(facts['goal.weekly.current'],3176);
+  assert.equal(facts['volume.28d.recent.runs'],3);
+  assert.equal(facts['volume.28d.recent.distance'],3170);
+  assert.ok(!Object.values(pack.mapping).includes('micro'));
+  assert.ok(Object.values(pack.mapping).includes('short'));
+  assert.ok(Object.hasOwn(library.activities,'micro'));
 });

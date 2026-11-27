@@ -126,7 +126,7 @@ export function addCoachingDecisionEvidence(content, { library, data, anchor, se
   const measured = runs.map(s => s.distanceM).filter(Number.isFinite);
   if (measured.length) add('history.longestRun', 'Longest recorded run', Math.max(...measured), 'm');
   const detailRefs = new Set([...detailRuns].map(id => refsById.get(id)));
-  const visibleRuns = content.sessions.filter(s => s.kind === 'run' && (s.daysAgo < 28 || detailRefs.has(s.ref)));
+  const visibleRuns = content.sessions.filter(s => s.kind === 'run' && detailRefs.has(s.ref));
   const splitRuns = visibleRuns.filter(s => facts.has(s.ref + '.splitChange'));
   const finishes = splitRuns.filter(s => facts.get(s.ref + '.splitChange').value < 0);
   if (splitRuns.length) {
@@ -197,7 +197,7 @@ export function addCoachingDecisionEvidence(content, { library, data, anchor, se
   }
   if (content.goalContext.weekly) {
     const goal = data.goals.weekly;
-    const counted = runs.filter(s => goal.sessionIds.includes(s.id));
+    const counted = data.sessions.filter(s => goal.sessionIds.includes(s.id));
     const monday = goal.weekFrom;
     const walks = candidates.filter(s => s.nativeKind==='walk' && s.date >= monday);
     let easy = 0, harder = 0;
