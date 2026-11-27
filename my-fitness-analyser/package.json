@@ -15,7 +15,8 @@
     "dev": "node --watch prototypes/server.mjs",
     "vendor:motion": "node scripts/vendor-motion.mjs",
     "vendor:maps": "node scripts/vendor-maps.mjs",
-    "vendor:video": "node scripts/vendor-video.mjs"
+    "vendor:video": "node scripts/vendor-video.mjs",
+    "openrouter:tester": "node scripts/openrouter-tester.mjs"
   },
   "displayName": "My Fitness Analyser",
   "dependencies": {
