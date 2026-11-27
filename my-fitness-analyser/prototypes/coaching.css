@@ -57,3 +57,4 @@
 .ai-next h4 svg { vertical-align: middle; margin-inline-end: .35rem; }
 [data-coaching-intent] { min-height: 44px; padding: .4rem .7rem; color: var(--color-text); background: var(--color-canvas); border: 1px solid var(--color-border); border-radius: .5rem; }
 [data-coaching-intent]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
+.ai-knowledge h5 { margin: .4rem 0; font: 650 1rem/1.4 var(--font-body); }

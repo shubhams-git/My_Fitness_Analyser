@@ -352,6 +352,10 @@ Next action: measure cold and return visits on the owner's physical iPhone.
 
 ## Verification and deployment
 
+Training Coaching uses a clearer decision cue and a distinct, fact-backed
+Worth knowing card. The prompt, structured response and cache fingerprint
+were updated together. No schema change is required for the saved JSON.
+
 
 Sleep and long durations render as hours and minutes. Coaching normalizes
 known redundant units, retains strict fact validation, and tries the next

@@ -170,7 +170,7 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
           attempt.omittedFindings = normalized.findings.length - decision.findings.length;
         }
         attempt.elapsedMs = Math.round(performance.now() - started);
-        return { attempt, decision, report: decisionReport(decision, pack.hash) };
+        return { attempt, decision, report: decisionReport(decision, pack.hash, facts) };
       } catch (error) {
         correction = 'The response failed validation: ' + error.message + ' Correct the rejected draft using the original evidence. Keep valid content and return the full corrected JSON.';
       }
@@ -205,7 +205,7 @@ export class RecordedAnalysis {
     return this.api.json('/rest/v1/rpc/' + rpc, { method: 'POST', body: { allow_analysis: enabled, disclosure: this.disclosure } });
   }
   fingerprint(hash) {
-    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v7' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
+    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v8' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
   }
   async status({ settings = false, summary = false } = {}) {
     const consent = await this.preference().catch(() => ({ enabled: null, revision: 0, disclosureVersion: this.disclosure }));
@@ -225,8 +225,13 @@ export class RecordedAnalysis {
         try {
           const saved = await this.api.json('/rest/v1/rpc/read_openrouter_coaching', { method: 'POST',
             body: { target_key: this.fingerprint(pack.hash), consent_version: consent.revision } });
-          if (saved?.decision) Object.assign(review, { report: decisionReport(validateDecision(saved.decision, providerEvidence(pack.content).facts, pack.content.coachingDecision), pack.hash),
-            attempt: saved.attempt, model: saved.attempt?.model, attempts: saved.attempts, generatedAt: saved.generatedAt, fallback: null, enrichment: null });
+          if (saved?.decision) {
+            const { facts } = providerEvidence(pack.content);
+            const decision = validateDecision(saved.decision, facts, pack.content.coachingDecision);
+            Object.assign(review, { report: decisionReport(decision, pack.hash, facts),
+              attempt: saved.attempt, model: saved.attempt?.model, attempts: saved.attempts,
+              generatedAt: saved.generatedAt, fallback: null, enrichment: null });
+          }
         } catch { /* The recorded brief remains usable. */ }
       }
       return { ...base, review, canEnhance: !blocked, blocked, coachingSettings: pack.coachingSettings };

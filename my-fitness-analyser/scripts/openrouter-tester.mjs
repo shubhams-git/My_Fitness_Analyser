@@ -163,6 +163,9 @@ const page = `<!doctype html>
   #brief h4 { margin: 0 0 4px }
   #brief svg { display: none }
   .ai-next { background: var(--color-raised); padding: 12px; border-radius: 8px }
+  .ai-finding-tag { display: inline-block; margin-inline-start: .4rem; padding: .1rem .45rem; border: 1px solid var(--color-border); border-radius: 1rem; font-size: .75rem; font-weight: 400; }
+  .ai-finding-tag[data-tag="good"] { color: var(--color-positive); }
+  .ai-finding-tag[data-tag="watch"] { color: var(--color-warning); }
   .ai-proof div { display: flex; gap: 12px; justify-content: space-between }
   .ai-credit { color: var(--color-muted); font-size: 13px }
   label { display: grid; gap: 4px; font-size: 14px }

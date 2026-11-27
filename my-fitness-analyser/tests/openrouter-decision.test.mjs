@@ -53,7 +53,7 @@ test('decision evidence keeps movement separate and prioritizes pain, event and 
   assert.deepEqual(input.otherWorkouts.map(s=>s.sport),['walking']);
   assert.doesNotMatch(input.facts,/walkLikeCurrent|runShare|runOnlyCurrent/);
   assert.doesNotMatch(input.facts,/week\.recent|calendarWeek|history\.ratedRuns|history\.checkedRuns/);
-  assert.match(coachingContent({ report:recordedDecision(pack), evidence:pack.content, mapping:{}, generatedAt:anchor }), /Mid-run cue/);
+  assert.match(coachingContent({ report:recordedDecision(pack), evidence:pack.content, mapping:{}, generatedAt:anchor }), /Decision cue/);
   library.coachingPreferences.event = null;
   assert.equal(build().content.coachingDecision,'weekly');
   library.feedback[sessions[0].id] = { answers:{discomfort:'mild'} };
@@ -219,4 +219,27 @@ test('duration formatting uses hours and minutes for sleep and long runs', () =>
     ['recovery.sleep.short',2700,'45m'], ['recovery.sleep.change',-3970.2,'-1h 06m'],
     ['s01.durationS',3600,'1h 00m'], ['s01.best400',98,'1:38'], ['s01.durationS',-98,'-1:38']
   ]) assert.equal(formatFact({id,value,unit:'s'}),expected);
+});
+
+test('coaching shows a distinct, fact-backed teaching card and discards unsafe or duplicate insights', () => {
+  const facts=[
+    {id:'s01.distanceM',value:6000,unit:'m',label:'Recorded distance',sessionIds:[]},
+    {id:'s01.daysAgo',value:1,unit:'days',label:'Run age',sessionIds:[]},
+    {id:'history.medianRunPace',value:330,unit:'s/km',label:'Median run pace',sessionIds:[]}
+  ];
+  const valid={headline:'Keep the session easy',explanation:'Your last run covered {s01.distanceM}. Staying conversational gives you a familiar effort reference.',
+    nextAction:'Repeat a familiar route.',cue:'Ease off if full sentences become difficult.',
+    signalFactId:'s01.distanceM',evidenceFactIds:['s01.distanceM','s01.daysAgo'],findings:[]};
+  const insight={title:'Why medians are useful',body:'Your median run pace is {history.medianRunPace}. A single unusually fast outing has less influence on this summary.'};
+  const decision=validateDecision({...valid,insight},facts,'pattern');
+  assert.deepEqual(decision.insight,insight);
+  const report=decisionReport(decision,'test',facts);
+  const markup=coachingContent({report,evidence:{facts,sessions:[]},mapping:{},generatedAt:'2026-11-28'});
+  assert.match(markup,/Worth knowing/);
+  assert.match(markup,/5:30 \/km/);
+  assert.match(markup,/Decision cue/);
+  assert.ok(coachingResponseSchema(facts,'pattern').required.includes('insight'));
+  for(const body of ['The last run covered {s01.distanceM}.','The unseen pace was {unknown.pace}.','The pace was 180.','Sleep was below baseline. The median pace was {history.medianRunPace}.'])
+    assert.equal(validateDecision({...valid,insight:{...insight,body}},facts,'pattern').insight,null);
+  assert.match(decisionReport(valid,'test',facts).insight.body,/median recorded run pace/);
 });

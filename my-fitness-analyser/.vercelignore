@@ -9,3 +9,5 @@ node_modules/
 tests/
 scripts/
 docs/
+.last-openrouter-run.json
+.last-openrouter-run.json.*.tmp

@@ -16,7 +16,7 @@ const chartFacts={pace:'paceSPerKm',distance:'distanceM',heart_rate:'hrBpm'};
 
 export function coachingContent(review){
  if(!review||review.stale||!reportHasSupportedLimits(review.report,review.evidence.facts))return '';
- const {verdict,findings,charts,worthKnowing}=review.report;
+ const {verdict,findings,charts,worthKnowing,insight}=review.report;
  const enrichment=review.enrichment;
  const facts=new Map(review.evidence.facts.map(f=>[f.id,f]));
  const absoluteChanges=/^openrouter-decision-v[123]$/.test(review.report.schemaVersion);
@@ -65,9 +65,9 @@ export function coachingContent(review){
   <div class="ai-next">
    <h4><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M5 17 17 5M7 5h10v10"/></svg>For your next run</h4>
    <p>${prose(verdict.nextAction)}</p>
-   ${verdict.cue?`<p><strong>Mid-run cue</strong> ${prose(verdict.cue)}</p>`: ''}
+   ${verdict.cue?`<p><strong>Decision cue</strong> ${prose(verdict.cue)}</p>`: ''}
   </div>
-  ${worthKnowing?`<div class="ai-knowledge"><h4>Worth knowing</h4><p>${esc(worthKnowing)}</p></div>`:''}
+  ${insight?`<section class="ai-knowledge" aria-label="Worth knowing"><h4>Worth knowing</h4><h5>${prose(insight.title)}</h5><p>${prose(insight.body)}</p>${proof(insight.factIds,insight.title)}</section>`:worthKnowing?`<div class="ai-knowledge"><h4>Worth knowing</h4><p>${esc(worthKnowing)}</p></div>`:''}
   ${proof(verdict.evidenceFactIds??verdict.factIds,verdict.text)}
   ${findings.length?`<details class="ai-analysis ai-evidence"${review.model?' open':''}>
    <summary>Training findings</summary>
