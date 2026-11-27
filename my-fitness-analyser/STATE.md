@@ -353,6 +353,15 @@ Next action: measure cold and return visits on the owner's physical iPhone.
 ## Verification and deployment
 
 
+Garmin native running activities now count in full for weekly mileage and
+OpenRouter running volume, including treadmill and HR-capped run/walk.
+Coaching uses a member-selected intent and measured zone time separately.
+The provider packet includes the latest ten detailed runs, observed running
+dynamics and Garmin feedback when present, separate cross-training, and
+evidence-backed recovery shifts. Legacy coaching classification overrides
+are no longer used.
+
+
 OpenRouter Training uses the local weekday, an optional named event, one
 calendar-week goal, and rolling 28-day load. The latest two classified runs
 carry full evidence; the other recent runs retain dates relative to today and

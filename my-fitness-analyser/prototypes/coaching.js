@@ -60,16 +60,16 @@ export async function mountCoaching(root,{settings=false,signal}={}){
   const {review,consent}=state,enabled=consent?.enabled===true;
   root.innerHTML=`<div class="ai-header"><${heading}>${title}</${heading}><span class="ai-status">${settings?(enabled?'Sharing on':'Sharing off'):review?.model?'OpenRouter coach':'Run record'}</span></div>
   ${settings?`<details class="ai-sharing" open><summary>What is shared with OpenRouter?</summary>
-    <p>Training coaching shares summaries of recent runs and splits, structured check-ins, training volume, workout summaries, active goals and zones, and available recovery measurements with OpenRouter and the model providers used for the brief. Names, GPS routes and notes stay private.</p>
+    <p>Training coaching shares summaries of recent runs and splits, structured check-ins and run intent, training volume, workout summaries, active goals and zones, and available recovery measurements with OpenRouter and the model providers used for the brief. Names, GPS routes and notes stay private.</p>
     <p>Turning sharing off stops future requests. Your coaching brief is still available.</p></details>
     <button class="secondary-button" data-ai="sharing" type="button">${enabled?'Turn AI sharing off':'Allow OpenRouter sharing'}</button>`:coachingContent(review)+coachingInputs(state.coachingSettings)+`<div class="ai-actions"><button class="primary-button" data-ai="generate" type="button">${busy?'Updating analysis…':'Update analysis'}</button><a class="text-button" href="/account#ai-settings">AI settings</a></div>`}
   <p class="ai-message" role="status">${esc(message)}</p>
   ${busy&&!settings?`<div class="ai-brewing"><div class="ai-track" role="progressbar" aria-label="Preparing coaching analysis"></div>
    <p data-ai-lap>${trackCalls[lap]}</p><span class="ai-elapsed" data-ai-elapsed aria-hidden="true">0 s</span></div>`:''}
   ${!settings&&!busy?attemptDetails(review?.attempt,review?.attempts):''}`;
-  root.querySelectorAll('[data-coaching-kind]').forEach(select=>{
+  root.querySelectorAll('[data-coaching-intent]').forEach(select=>{
    select.disabled=busy;
-   select.onchange=()=>{if(select.value)void act('generate',{action:'kind',id:select.dataset.coachingKind,kind:select.value==='auto'?null:select.value});};
+   select.onchange=()=>{void act('generate',{action:'intent',id:select.dataset.coachingIntent,intent:select.value||null});};
   });
   root.querySelectorAll('[data-coaching-input]').forEach(form=>{
    if(inputDraft?.type===form.dataset.coachingInput){

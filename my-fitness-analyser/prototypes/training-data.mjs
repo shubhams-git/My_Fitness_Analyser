@@ -1,3 +1,4 @@
+import {garminTrainingKind} from './activity-kind.js';
 import {activityKind,garminId,isGarminOutdoorRun,isScreenshot,runTerrain} from './activity-kind.js';
 import {runningGoalProgress} from './goal-model.js';
 import { activityZones } from './zone-model.js';
@@ -43,7 +44,8 @@ export function trainingDataset(activities,feedback={}, {window='90',anchor=cale
     const distanceM=Number.isFinite(a.distance)&&a.distance>=0?a.distance:null;
     const rawPace=a.displayedPace??(distanceM>=10&&duration>0?duration/distanceM*1000:null),pace=['run','treadmill','walk'].includes(kind)&&distanceM>=10&&rawPace>0&&rawPace<=3600?rawPace:null;
     const movingFraction=a.timer>0&&a.moving!==null&&a.moving!==undefined?a.moving/a.timer:null;
-    const run=kind==='run',terrain=run?runTerrain(a):null,flags=[];
+    const nativeKind=garminTrainingKind(a);
+    const run=garminGoals&&nativeKind ? nativeKind==='run' : kind==='run',terrain=run?runTerrain(a):null,flags=[];
     if(distanceM!==null&&distanceM<10&&run)flags.push('insufficient_distance');
     if(!gps)flags.push('no_gps');if(a.hr==null)flags.push('no_hr');
     if(movingFraction!==null&&movingFraction<.8)flags.push('different_time_bases');
@@ -52,10 +54,10 @@ export function trainingDataset(activities,feedback={}, {window='90',anchor=cale
     const spark=records.filter(r=>Number.isFinite(r.hr));const stride=Math.max(1,Math.ceil(spark.length/48));
     const checkin=feedback[a.id]??[...aliases.get(a)].map(id=>feedback[id]).find(Boolean);
     const effort=Number(checkin?.answers?.effort),effortRating=Number.isInteger(effort)&&effort>=1&&effort<=10?effort:null;
-    sessions.push({zones:!light&&run&&!screenshot?activityZones(activity,zoneVersions):null,id:a.id,title:a.title,date:a.date,sport:a.sport,kind,terrain,source:a.source,sourceKind:screenshot?'screenshot':garminId(a)||['Garmin Connect','garmin'].includes(a.source)?'garmin':a.sourceFile==='Stored source summary'?'summary':'fit',environment,run,garminOutdoor,distanceM,durationS:duration,durationBasis:basis,paceSPerKm:pace,paceBasis:a.displayedPace!=null?'displayed':basis,hrBpm:number(a.hr),gpsSamples:gps,recordCount:records.length,movingFraction,comparable,flags,bestEfforts:!light&&run&&!screenshot?bestEfforts(activity):[],effortRating,discomfort:['none','mild','affected'].includes(checkin?.answers?.discomfort)?checkin.answers.discomfort:null,checkinComplete:checkin?.complete===true,sparkline:spark.filter((_,i)=>i%stride===0).map(r=>({t:r.t,value:r.hr}))});
+    sessions.push({nativeKind,zones:!light&&(run||nativeKind==='run')&&!screenshot?activityZones(activity,zoneVersions):null,id:a.id,title:a.title,date:a.date,sport:a.sport,kind,terrain,source:a.source,sourceKind:screenshot?'screenshot':garminId(a)||['Garmin Connect','garmin'].includes(a.source)?'garmin':a.sourceFile==='Stored source summary'?'summary':'fit',environment,run,garminOutdoor,distanceM,durationS:duration,durationBasis:basis,paceSPerKm:pace,paceBasis:a.displayedPace!=null?'displayed':basis,hrBpm:number(a.hr),gpsSamples:gps,recordCount:records.length,movingFraction,comparable,flags,bestEfforts:!light&&run&&environment!=='indoor'&&!screenshot?bestEfforts(activity):[],effortRating,discomfort:['none','mild','affected'].includes(checkin?.answers?.discomfort)?checkin.answers.discomfort:null,checkinComplete:checkin?.complete===true,sparkline:spark.filter((_,i)=>i%stride===0).map(r=>({t:r.t,value:r.hr}))});
   }
   if(outdoorGarminOnly){const ids=new Set(sorted.filter(eligible).map(a=>a.id));sessions=sessions.filter(s=>ids.has(s.id));}
-  const goalSessions=garminGoals?sessions.filter(s=>s.garminOutdoor):sessions;
+  const goalSessions=garminGoals?sessions.filter(s=>s.nativeKind==='run'):sessions;
   if(window!=='all')sessions=sessions.filter(s=>dateMs(s.date)>=dateMs(anchor)-90*day);
   if(light){
     const projected=sessions.map(({id,title,date,kind,source,sourceKind,run,distanceM,durationS,paceSPerKm,checkinComplete})=>

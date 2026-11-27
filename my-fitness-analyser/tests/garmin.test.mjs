@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import { Encoder,Profile } from '@garmin/fitsdk';
 import { LocalLibrary,applyGarmin,decodeActivity } from '../prototypes/library.mjs';
+import {fitCoachingAnalytics} from '../prototypes/garmin-coaching.mjs';
 import { fitFromZip,GarminClient,GarminSync } from '../prototypes/garmin.mjs';
 
 function fit(distance=100){const e=new Encoder(),start=new Date('2026-01-01T00:00:00Z');e.onMesg(Profile.MesgNum.FILE_ID,{type:'activity',manufacturer:'development',product:1,timeCreated:start});e.onMesg(Profile.MesgNum.RECORD,{timestamp:start,distance:0});e.onMesg(Profile.MesgNum.RECORD,{timestamp:new Date(+start+60000),distance});e.onMesg(Profile.MesgNum.SESSION,{startTime:start,timestamp:new Date(+start+60000),sport:'running',totalDistance:distance,totalTimerTime:60,totalElapsedTime:60});return Buffer.from(e.close());}
@@ -26,9 +27,9 @@ test('paginated sync is resumable after a failed file and reports unsupported ac
 
 test('Garmin sync preserves list zone times, detail effort, and documented running zone settings',async()=>{
   const library=await makeLibrary();
-  const running={sport:'RUNNING',zone1Floor:0,zone2Floor:120,zone3Floor:140,zone4Floor:160,zone5Floor:180,
+  const running={sport:'RUNNING',trainingMethod:'HR_MAX',zone1Floor:0,zone2Floor:120,zone3Floor:140,zone4Floor:160,zone5Floor:180,
     maxHeartRateUsed:194,lactateThresholdHeartRateUsed:173,displayName:'never persist'};
-  const session={...detail,summaryDTO:{...detail.summaryDTO,trainingEffect:3.1,anaerobicTrainingEffect:.4,activityTrainingLoad:78}};
+  const session={...detail,summaryDTO:{...detail.summaryDTO,trainingEffect:3.1,anaerobicTrainingEffect:.4,activityTrainingLoad:78,trainingEffectLabel:'AEROBIC_BASE',avgGradeAdjustedSpeed:2.5,groundContactTime:280,verticalRatio:8,averagePower:250}};
   const zones=Object.fromEntries([100,200,300,400,500].map((value,i)=>['hrTimeInZone_'+(i+1),value]));
   const sync=new GarminSync(library,{recoveryAnchor:'2026-11-28',keyReader:async()=> 'test',clientFactory:()=>({
     json: async path => path.includes('search')?[{activityId:123,activityType:{typeKey:'running'},...zones}]:
@@ -38,10 +39,13 @@ test('Garmin sync preserves list zone times, detail effort, and documented runni
   })});
   assert.equal((await sync.run()).complete,true);
   const data=await library.read();
-  assert.deepEqual(data.garminHeartProfile,{zoneSport:'running',hrZoneFloorsBpm:[0,120,140,160,180],
+  assert.deepEqual(data.garminHeartProfile,{zoneBasis:'%MaxHR',zoneSport:'running',hrZoneFloorsBpm:[0,120,140,160,180],
     maxHrBpm:194,lactateThresholdHrBpm:173,observedOn:'2026-11-28'});
   assert.deepEqual(Object.values(data.activities)[0].provider.detail.coachingAnalytics,{
+    primaryBenefit:'base',gapSPerKm:400,groundContactMs:280,verticalRatioPct:8,runningPowerW:250,
     aerobicTrainingEffect:3.1,anaerobicTrainingEffect:.4,activityTrainingLoad:78,hrZoneSeconds:[100,200,300,400,500]
   });
   assert.equal((await sync.run()).unchanged,1);
+  assert.deepEqual(fitCoachingAnalytics({workoutRpe:20,workoutFeel:75}),{garminRpe:2,garminFeel:75});
+  assert.deepEqual(fitCoachingAnalytics({}),{});
 });

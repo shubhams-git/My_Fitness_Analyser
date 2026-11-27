@@ -6,7 +6,7 @@ import { acceptInvitation,authOptions,authorize,finishAuth,register,requireOrigi
 import { GarminCredentials } from './garmin-credentials.mjs';
 import { GarminSync } from '../prototypes/garmin.mjs';
 import { trainingDataset } from '../prototypes/training-data.mjs';
-import { activityKind } from '../prototypes/activity-kind.js';
+import { activityKind, garminTrainingKind, RUN_INTENTS } from '../prototypes/activity-kind.js';
 import { CloudJournal,journalProjection,localDay } from './journal.mjs';
 import { WeightIntelligence } from './weight-intelligence.mjs';
 import { TrainingIntelligence,recentStrength } from './intelligence.mjs';
@@ -80,17 +80,18 @@ export async function privateHandler(request,response,route,{configReader=cloudC
         await library.mutate(data=>{
           data.coachingPreferences={...data.coachingPreferences,hrSource:input.source};
         });
-      }else if(input.action==='kind'||input.action==='checkin'){
+      }else if(input.action==='intent'||input.action==='checkin'){
         const data=await library.read();
         const id=input.id;
         if(typeof id!=='string'||!Object.hasOwn(data.activities,id))throw new CloudError(404,'Activity was not found.');
-        if(input.action==='kind'){
-          if(!['run','walk-like',null].includes(input.kind))throw new CloudError(400,'Choose Run, Walk or Automatic.');
+        if(input.action==='intent'){
+          if(garminTrainingKind(data.activities[id])!=='run')throw new CloudError(400,'Choose a Garmin-recorded run.');
+          if(input.intent!==null&&!Object.hasOwn(RUN_INTENTS,input.intent))throw new CloudError(400,'Choose a running intent.');
           await library.mutate(state=>{
             const prefs=state.coachingPreferences??={};
-            const kinds=prefs.kinds??={};
-            if(input.kind===null)delete kinds[id];
-            else Object.defineProperty(kinds,id,{value:input.kind,enumerable:true,writable:true,configurable:true});
+            const intents=prefs.intents??={};
+            if(input.intent===null)delete intents[id];
+            else Object.defineProperty(intents,id,{value:input.intent,enumerable:true,writable:true,configurable:true});
           });
         }else{
           const current=data.feedback[id];

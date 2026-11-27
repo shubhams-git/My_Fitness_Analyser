@@ -2,6 +2,7 @@ export const RECOVERY_DAYS=28;
 const dayMs=86400000;
 const dateKey=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 const between=(value,min,max)=>typeof value==='number'&&Number.isFinite(value)&&value>=min&&value<=max?value:null;
+const hrvStatuses=new Set(['BALANCED','UNBALANCED','LOW','POOR']);
 const dateBefore=(date,days)=>new Date(Date.parse(date)-days*dayMs).toISOString().slice(0,10);
 
 // The same numeric allowlist applies at ingestion and at the Gemini boundary.
@@ -16,6 +17,7 @@ export const recoveryMetrics={
  wellness:{
   restingHrBpm:['Garmin resting heart rate','bpm',1,250],stress:['Garmin daily average stress','score',0,100],
   batteryMin:['Garmin daily Body Battery low','score',0,100],batteryMax:['Garmin daily Body Battery high','score',0,100],
+  stepCount:['Garmin daily steps','steps',0,150000],
   batteryCharged:['Garmin daily Body Battery charge','points',0,1000],batteryDrained:['Garmin daily Body Battery drain','points',0,1000]
  }
 };
@@ -41,8 +43,8 @@ const feeds={
  },
  hrv:{
   path:(start,end)=>`/hrv-service/hrv/daily/${start}/${end}`,
-  rows:data=>data?.hrvSummaries,
-  project:r=>({overnightMs:r.lastNightAvg,weeklyMs:r.weeklyAvg})
+  rows:data=>Array.isArray(data)?data.flatMap(row=>row.hrvSummaries??[]):data?.hrvSummaries,
+  project:r=>({overnightMs:r.lastNightAvg,weeklyMs:r.weeklyAvg,status:r.status})
  },
  wellness:{
   path:(start,end)=>`/usersummary-service/v2/dailysummaries?startDate=${start}&endDate=${end}`,
@@ -55,6 +57,8 @@ const feeds={
 
 export async function fetchGarminRecovery(client,anchor){
  const start=dateBefore(anchor,RECOVERY_DAYS-1),signal=AbortSignal.timeout(12000);
+ const steps=client.json(`/usersummary-service/stats/steps/daily/${start}/${anchor}`,{signal})
+  .then(rows=>Array.isArray(rows)?rows:[],()=>[]);
  const results=await Promise.all(Object.entries(feeds).map(async([domain,feed])=>{
   try{
    const rows=feed.rows(await client.json(feed.path(start,anchor),{signal}));
@@ -65,7 +69,7 @@ export async function fetchGarminRecovery(client,anchor){
     if(!dateKey(date)||date<start||date>anchor)continue;
     const projected=feed.project(row),values=recoveryValues(domain,projected);
     if(!values)continue;
-    const quality=domain==='sleep'&&values.sleepS!=null?
+    const quality=domain==='hrv'&&hrvStatuses.has(projected.status)?{status:projected.status}:domain==='sleep'&&values.sleepS!=null?
      Object.fromEntries(['windowConfirmed','fromDevice'].flatMap(key=>typeof projected[key]==='boolean'?[[key,projected[key]]]:[])):{};
     if(Object.hasOwn(byDate,date)){
      // Conflicting summaries for a date are ambiguous. Omit that date.
@@ -75,7 +79,16 @@ export async function fetchGarminRecovery(client,anchor){
    return [domain,{state:'fetched',through:anchor,days:Object.fromEntries(Object.entries(byDate).filter(([,value])=>value))}];
   }catch{return [domain,{state:'unavailable',through:anchor}];}
  }));
- return Object.fromEntries(results);
+ const output=Object.fromEntries(results);
+ if(output.wellness.state==='fetched'){
+  const entries=await steps;
+  for(const row of entries){
+   const date=row?.calendarDate,count=between(row?.totalSteps,0,150000);
+   if(dateKey(date)&&date>=start&&date<=anchor&&count!==null)
+    output.wellness.days[date]={...output.wellness.days[date],stepCount:count};
+  }
+ }else await steps;
+ return output;
 }
 
 export function mergeGarminRecovery(previous={},latest){

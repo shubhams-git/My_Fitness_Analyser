@@ -1,3 +1,4 @@
+import {fitCoachingAnalytics} from './garmin-coaching.mjs';
 import {activityKind,activityLabels} from './activity-kind.js';
 import { readFile, mkdir, writeFile, rename } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -37,7 +38,7 @@ export function decodeActivity(bytes) {
   const hash=createHash('sha256').update(bytes).digest('hex');
   const date=start.toISOString().slice(0,10),time=start.toISOString().slice(11,16)+' UTC';
   const device=messages.deviceInfoMesgs?.find(d=>d.garminProduct==='fr965'||d.garminProduct==='fr255Music')?.garminProduct;
-  const activity={id:'fit-'+hash,title:'Imported '+sport.toLowerCase(),date,time,startInstant:start.toISOString(),sport,fitSubSport:s.subSport??null,avgPower:finite(s.avgPower),source:'Original FIT',device:device==='fr965'?'Forerunner 965':device==='fr255Music'?'Forerunner 255 Music':'FIT recording device',synthetic:false,sourceHash:hash,parserVersion:'fit-local-v1',distance:finite(s.totalDistance),timer:finite(s.totalTimerTime),elapsed:finite(s.totalElapsedTime),moving:null,hr:finite(s.avgHeartRate),maxHr:finite(s.maxHeartRate),cadence:s.avgCadence==null?null:s.avgCadence*2,elevationGain:finite(s.totalAscent),records,laps:(messages.lapMesgs||[]).map(l=>({distance:finite(l.totalDistance),duration:finite(l.totalTimerTime)})),blockLabel:'1-minute blocks',sourceNote:null,sourceIssues:['Start time is displayed in UTC. Moving time is unavailable in this import.'],sourceFile:'Original FIT'};
+  const activity={id:'fit-'+hash,title:'Imported '+sport.toLowerCase(),date,time,startInstant:start.toISOString(),sport,fitSubSport:s.subSport??null,fitCoaching:fitCoachingAnalytics(s),avgPower:finite(s.avgPower),source:'Original FIT',device:device==='fr965'?'Forerunner 965':device==='fr255Music'?'Forerunner 255 Music':'FIT recording device',synthetic:false,sourceHash:hash,parserVersion:'fit-local-v1',distance:finite(s.totalDistance),timer:finite(s.totalTimerTime),elapsed:finite(s.totalElapsedTime),moving:null,hr:finite(s.avgHeartRate),maxHr:finite(s.maxHeartRate),cadence:s.avgCadence==null?null:s.avgCadence*2,elevationGain:finite(s.totalAscent),records,laps:(messages.lapMesgs||[]).map(l=>({distance:finite(l.totalDistance),duration:finite(l.totalTimerTime)})),blockLabel:'1-minute blocks',sourceNote:null,sourceIssues:['Start time is displayed in UTC. Moving time is unavailable in this import.'],sourceFile:'Original FIT'};
   activity.blocks=timeBlocks(records);
   activity.observation={title:'Your session is ready to explore.',evidence:'Inspect the recorded route, measurements and device laps, then add how it felt.',method:'Source summary from one FIT session. Time blocks use recorded sample boundaries; device laps remain separate.',version:'fit-local-v1'};
   return activity;

@@ -460,3 +460,9 @@ the existing private library. Validate the model response against the exact
 facts sent, retry once on invalid output, and use a recorded brief if it fails.
 Keep the app-side model fallback list so each free route carries its own
 provider pin, capability check, and key rotation.
+
+Garmin native sport supersedes coaching pace/cadence classification. Running
+distance includes the whole recorded run. Actual walking is reported
+separately. Store member run intent independently and let the coach compare
+it against observed intensity and feedback. Treat observed activity-load
+sums separately from Garmin's proprietary load estimates.

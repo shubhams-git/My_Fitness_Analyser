@@ -11,7 +11,7 @@ const kinds = {
   swimming: 'swim', lap_swimming: 'swim', open_water_swimming: 'swim', swimming_pool: 'swim', open_water: 'swim',
   rowing: 'rowing', indoor_rowing: 'rowing', indoorRowing: 'rowing', rowing_v2: 'rowing',
   yoga: 'mobility', pilates: 'mobility',
-  indoor_cardio: 'workout', cross_training: 'workout', hiit: 'workout', other: 'workout'
+  badminton: 'workout', racket_sports: 'workout', indoor_cardio: 'workout', cross_training: 'workout', hiit: 'workout', other: 'workout'
 };
 
 export const activityLabels = {
@@ -44,3 +44,20 @@ export const isGarminOutdoorRun = (activity, hasGps) => activityKind(activity) =
   && Boolean(garminId(activity) || activity.source === 'Garmin Connect' || activity.source === 'garmin')
   && Boolean((hasGps ?? activity.records?.some(row => Number.isFinite(row.lat) && Number.isFinite(row.lon)))
     || ['track_running','trail_running','street_running'].includes(activity.provider?.detail?.activityTypeDTO?.typeKey));
+
+// Garmin's native workout mode determines coaching and mileage eligibility.
+export function garminTrainingKind(activity) {
+  if (isScreenshot(activity) || !garminId(activity) && !['Garmin Connect','garmin'].includes(activity.source)) return null;
+  const native = activity.provider?.detail?.activityTypeDTO?.typeKey;
+  if (native) {
+    if (kinds[native] === 'run' || kinds[native] === 'treadmill') return 'run';
+    return ['walking','indoor_walking'].includes(native) ? 'walk' : 'other';
+  }
+  const kind = activityKind(activity);
+  return ['run','treadmill'].includes(kind) ? 'run' : ['Walk','walking','indoor_walking'].includes(activity.sport) ? 'walk' : 'other';
+}
+
+export const RUN_INTENTS = {
+  easy_z2:'Easy Zone 2', run_walk_z2:'Zone 2 run/walk', easy:'Easy aerobic',
+  long:'Long run', tempo:'Tempo', threshold:'Threshold', interval:'Intervals', recovery:'Recovery', race:'Race'
+};

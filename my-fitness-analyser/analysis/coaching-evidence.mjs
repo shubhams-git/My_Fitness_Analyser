@@ -1,4 +1,4 @@
-import { addCoachingDecisionEvidence, coachingKind } from './decision-evidence.mjs';
+import { addCoachingDecisionEvidence } from './decision-evidence.mjs';
 import {appendGoalEvidence} from './goal-evidence.mjs';
 import {zoneShares,zoneAt,aggregateZones} from '../prototypes/zone-model.js';
 import { createHash } from 'node:crypto';
@@ -20,7 +20,7 @@ export function legacyEvidenceHash(content){
  original.comparisons=content.comparisons.map(c=>ordered(c,['ref','sessionIds','direction','rule']));
  return createHash('sha256').update(JSON.stringify(original)).digest('hex');
 }
-function workoutContext(sessions,journal,anchor){
+function workoutContext(sessions,journal,anchor,decisionEvidence){
  const relativeDay=date=>Math.round((Date.parse(anchor)-Date.parse(date))/86400000);
  const recent=date=>Number.isFinite(relativeDay(date))&&relativeDay(date)>=0&&relativeDay(date)<14;
  const byDay=new Map();
@@ -43,7 +43,7 @@ function workoutContext(sessions,journal,anchor){
  // journal entries for that day and keep both original records in the library.
  for(const [date,rows] of journalDays)for(const row of rows)add(date,'strength',row.minutes==null?null:row.minutes*60,row.focus);
  for(const s of sessions){
-  if((s.run&&s.kind!=='treadmill')||s.sourceKind==='screenshot'||s.kind==='strength'&&journalDays.has(s.date))continue;
+  if((decisionEvidence?s.nativeKind==='run':s.kind==='run')||s.sourceKind==='screenshot'||s.kind==='strength'&&journalDays.has(s.date))continue;
   add(s.date,s.kind,s.durationS);
  }
  return {windowDays:14,overlappingStrengthDays:[...journalDays.keys()].filter(date=>activityStrengthDays.has(date)).length,
@@ -80,10 +80,10 @@ export function* coachingViews(pack){
 export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],goalVersions=[],strengthEntries=null,includeRecovery=false,decisionEvidence=false}={}){
  const activities=Object.values(library.activities).filter(a=>!a.synthetic&&a.date>='2026-07-01'),wholeTraining=strengthEntries!==null;
  const data=trainingDataset(activities,library.feedback,{window:'all',anchor,zoneVersions,goalVersions,garminGoals:wholeTraining});
- const eligible=data.sessions.filter(s=>(!decisionEvidence||s.date<=anchor)&&(s.run||decisionEvidence&&s.kind==='walk')&&(!wholeTraining||s.garminOutdoor||decisionEvidence&&s.sourceKind==='garmin'&&s.environment==='outdoor'));
- const classifications=new Map(decisionEvidence?eligible.map(s=>[s.id,coachingKind(s,library.activities[s.id],library.coachingPreferences?.kinds?.[s.id])]):[]);
+ const eligible=data.sessions.filter(s=>decisionEvidence?['run','walk'].includes(s.nativeKind):s.run&&(!wholeTraining||s.garminOutdoor));
+ const classifications=new Map(decisionEvidence?eligible.map(s=>[s.id,s.nativeKind]):[]);
  const runs=eligible.filter(s=>!decisionEvidence||classifications.get(s.id)==='run');
- const detailRuns=new Set(runs.slice(0,2).map(s=>s.id));
+ const detailRuns=new Set(runs.slice(0,10).map(s=>s.id));
  const recentRuns=new Set(runs.filter(s=>Date.parse(anchor)-Date.parse(s.date)<28*86400000).map(s=>s.id));
  const selected=decisionEvidence?eligible.filter((s,index)=>index<24||recentRuns.has(s.id)||detailRuns.has(s.id)):
   eligible.slice(0,wholeTraining?(includeRecovery?24:12):60),facts=[],mapping={};
@@ -147,8 +147,8 @@ export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],g
  const zoneRuns=runs.filter(s=>(Date.parse(anchor)-Date.parse(s.date))/86400000<28),zoneContext=['heart','pace'].flatMap(kind=>{const d=aggregateZones(zoneRuns,kind),meta=zoneFacts(d,'zones.28d.'+kind);return meta?[{...meta,periodDays:28,settingsVersions:d.revisions.length,sampledRuns:d.sampledRuns,uncoveredRuns:d.uncoveredRuns}]:[];});
  const content={goalContext,zoneContext,version:COACH_EVIDENCE,dataset:'personal',scope:'Running record from July 2026. Different sources retain their timing basis.',runsInHistory:runs.length,truncated:runs.length>selected.length,sessions,facts,comparisons};
  if(wholeTraining){
-  const workouts=workoutContext(data.sessions,strengthEntries,anchor);
-  content.scope='Outdoor Garmin runs for performance. Other recorded workouts provide context for the next run.';
+  const workouts=workoutContext(data.sessions,strengthEntries,anchor,decisionEvidence);
+  content.scope=decisionEvidence?'Garmin running activities contribute their full recorded volume. Other sports give separate context.':'Outdoor Garmin runs for performance. Other recorded workouts provide context for the next run.';
   content.workouts=workouts;
   if(includeRecovery){
    content.version='coaching-evidence-v6';
@@ -163,7 +163,7 @@ export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],g
    if(timedDays.length)add('workouts.'+key+'.duration','Recorded '+kind+' time in the last fourteen days',timedDays.reduce((sum,row)=>sum+row.durationS,0),'s');
   }
  }
- if(decisionEvidence)addCoachingDecisionEvidence(content,{library,data,anchor,selected,classifications,detailRuns,add});
+ if(decisionEvidence)addCoachingDecisionEvidence(content,{library,data,anchor,selected,classifications,detailRuns,strengthEntries,add});
  const hash=evidenceHash(content);
  const latest=decisionEvidence?selected.find(s=>classifications.get(s.id)==='run'):null;
  const check=latest&&library.feedback[latest.id];

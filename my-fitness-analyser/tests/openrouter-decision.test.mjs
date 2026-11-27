@@ -7,44 +7,53 @@ import { coachingContent } from '../prototypes/coaching-content.js';
 
 test('decision evidence keeps movement separate and prioritizes pain, event and weekly goals', () => {
   const anchor = '2026-11-27';
-  const library = syntheticCoachingFixture({ anchor, runLimit: 3 });
+  const library = syntheticCoachingFixture({ anchor, runLimit: 4 });
   const sessions = Object.values(library.activities).sort((a,b) => b.date.localeCompare(a.date));
   for (const [index, activity] of sessions.entries()) {
     activity.date = '2026-11-' + (27-index);
-    activity.distance = [3020,7730,300][index];
-    activity.cadence = [160,120,150][index];
+    activity.distance = [3020,7730,300,800][index];
+    activity.provider={id:'000'+index,detail:{activityTypeDTO:{typeKey:['running','running','treadmill_running','walking'][index]}}};
+    if(index===1){
+      activity.timer=7_000;
+      activity.provider.detail.coachingAnalytics={primaryBenefit:'base',hrZoneSeconds:[200,5000,800,700,300]};
+    }
+    activity.cadence = [160,120,150,100][index];
     activity.records = index === 0 ? Array.from({length:303}, (_, i) => ({
       distance: i*10, lat:-33, lon:151, t: i < 151 ? i*4 : 604+(i-151)*3, hr: i<151 ? 170 : 180
     })) : activity.records;
   }
-  library.coachingPreferences = { event: { name:'Hallora 8 km', date: '2026-12-06', distanceM: 8000 }, hrSource:'wrist' };
+  library.coachingPreferences = { event: { name:'Hallora 8 km', date: '2026-12-06', distanceM: 8000 }, hrSource:'wrist',
+    intents:{[sessions[1].id]:'run_walk_z2'},kinds:{[sessions[1].id]:'walk-like'} };
   const goalVersions = [{kind:'weekly-distance',effectiveFrom:'2026-11-23',target:20000,revision:1}];
   const build = () => coachingEvidence(library, { anchor, decisionEvidence:true, strengthEntries:[], includeRecovery:true, goalVersions });
   const pack = build();
   const facts = new Map(pack.content.facts.map(fact => [fact.id, fact.value]));
-  assert.deepEqual(pack.content.sessions.map(s => s.kind), ['run','walk-like','fragment']);
+  assert.deepEqual(pack.content.sessions.map(s => s.kind), ['run','run','run','walk']);
   assert.equal(pack.content.coachingDecision,'event');
   assert.equal(facts.get('goal.event.daysAway'),9);
-  assert.equal(facts.get('goal.weekly.runOnlyCurrent'),3020);
-  assert.equal(facts.get('goal.weekly.walkLikeCurrent'),7730);
-  assert.equal(facts.get('goal.weekly.otherCurrent'),300);
+  assert.equal(facts.get('goal.weekly.easyZ2Distance'),7730);
+  assert.equal(facts.get('goal.weekly.nonRunMovement'),800);
   assert.equal(facts.get('goal.weekly.current'),3020+7730+300);
+  assert.equal(facts.get('volume.28d.recent.distance'),3020+7730+300);
+  assert.equal(facts.get('s02.z2Pct'),100*5000/7000);
   assert.equal(facts.get('s01.firstHalfPace'),400);
   assert.equal(facts.get('s01.secondHalfPace'),300);
   assert.equal(facts.get('s01.firstHalfHr'),170);
   assert.equal(facts.get('s01.secondHalfHr'),180);
   const { input } = providerEvidence(pack.content);
-  assert.doesNotMatch(JSON.stringify(input), /recovery\.|sessionIds|volume\.28d\.previous|s02\.openingSplit/);
+  assert.doesNotMatch(JSON.stringify(input), /recovery\.|sessionIds|volume\.28d\.previous/);
   assert.match(input.facts, /goal.event.daysAway = 9 days/);
   assert.equal(input.goalContext.event.name,'Hallora 8 km');
   assert.equal(input.today,'Fri');
   assert.equal(input.goalContext.weekly.daysLeftIncludesToday,false);
   assert.equal(input.athlete.hrSource,'wrist');
-  assert.deepEqual(input.sessions.map(s=>s.ref),['s01']);
+  assert.deepEqual(input.sessions.map(s=>s.ref),['s01','s02','s03']);
+  assert.equal(input.sessions[1].intent,'run_walk_z2');
+  assert.equal(input.sessions[1].garminBenefit,'base');
+  assert.deepEqual(input.otherWorkouts.map(s=>s.sport),['walking']);
+  assert.doesNotMatch(input.facts,/walkLikeCurrent|runShare|runOnlyCurrent/);
   assert.doesNotMatch(input.facts,/week\.recent|calendarWeek|history\.ratedRuns|history\.checkedRuns/);
   assert.match(coachingContent({ report:recordedDecision(pack), evidence:pack.content, mapping:{}, generatedAt:anchor }), /Mid-run cue/);
-  library.coachingPreferences.kinds = { [sessions[1].id]: 'run' };
-  assert.equal(build().content.sessions[1].kind,'run');
   library.coachingPreferences.event = null;
   assert.equal(build().content.coachingDecision,'weekly');
   library.feedback[sessions[0].id] = { answers:{discomfort:'mild'} };
@@ -61,14 +70,15 @@ test('decision validation rejects made-up numbers, unknown citations, filler and
     'You ran slower by {s01.splitChange}. Repeat the opening to test the finish.',
     'You slowed by 34 seconds. Repeat the opening to test the finish.',
     'You ran faster by {s01.missing}. Repeat the opening to test the finish.',
-    'You ran faster by {s01.splitChange}. Keep it up.'
+    'You ran faster by {s01.splitChange}. Keep it up.',
+    'That was not a real run. The opening was {s01.openingSplit}.'
   ]) assert.throws(()=>validateDecision({...valid,explanation},facts,'pattern'));
 });
 
-test('coaching input persists an owner event and class override and keeps existing check-in notes', async () => {
+test('coaching input persists an owner event and run intent and keeps existing check-in notes', async () => {
   const { privateHandler } = await import('../cloud/handler.mjs');
   const id = 'fixture-run';
-  const record = { activities:{[id]:{}}, feedback:{[id]:{revision:2,note:'Private note'}} };
+  const record = { activities:{[id]:{source:'Garmin Connect',sport:'Run'},walk:{source:'Garmin Connect',sport:'Walk'}}, feedback:{[id]:{revision:2,note:'Private note'}} };
   const origin = 'https://example.test';
   const api = { config:{owner:'fixture-owner'} };
   const library = {
@@ -85,9 +95,11 @@ test('coaching input persists an owner event and class override and keeps existi
   const event={name:'Hallora 8 km',date:'2026-12-06',distanceM:8000};
   assert.equal((await post({action:'event',event})).statusCode,200);
   assert.deepEqual(record.coachingPreferences.event,event);
-  assert.equal((await post({action:'kind',id,kind:'walk-like'})).statusCode,200);
-  assert.equal(record.coachingPreferences.kinds[id],'walk-like');
-  assert.equal((await post({action:'kind',id:'another-member',kind:'walk-like'})).statusCode,404);
+  assert.equal((await post({action:'intent',id,intent:'easy_z2'})).statusCode,200);
+  assert.equal(record.coachingPreferences.intents[id],'easy_z2');
+  assert.equal((await post({action:'intent',id:'another-member',intent:'tempo'})).statusCode,404);
+  assert.equal((await post({action:'intent',id:'walk',intent:'easy_z2'})).statusCode,400);
+  assert.equal((await post({action:'kind',id,kind:'walk-like'})).statusCode,400);
   const answers={breathing:'sentences',finish:'plenty',discomfort:'none',effort:'4'};
   assert.equal((await post({action:'checkin',id,revision:1,answers})).statusCode,409);
   assert.equal((await post({action:'checkin',id,revision:2,answers})).statusCode,200);
@@ -96,15 +108,15 @@ test('coaching input persists an owner event and class override and keeps existi
 });
 
 test('tiers keep all recent run check-ins and derive citations beyond the displayed picks', () => {
-  const sessions = [0,5,10,17,32].map((daysAgo,i)=>({ref:'s0'+(i+1),kind:'run',daysAgo,effort:i+1}));
+  const sessions = [0,5,10,17,18,19,20,21,22,23,24,32].map((daysAgo,i)=>({ref:'s'+String(i+1).padStart(2,'0'),kind:'run',daysAgo,effort:i+1}));
   const facts = sessions.flatMap(({ref,daysAgo})=>[
     {id:ref+'.distanceM',value:3000,unit:'m'}, {id:ref+'.daysAgo',value:daysAgo,unit:'days'},
     {id:ref+'.maxHrBpm',value:180,unit:'bpm'}, {id:ref+'.activityTrainingLoad',value:75,unit:'points'}
   ]);
   const packet = providerEvidence({sessions,facts,goalContext:{},coachingDecision:'pattern',today:'Sat'});
-  assert.deepEqual(packet.input.sessions.map(s=>[s.daysAgo,s.checkin.effort]),[[0,1],[5,2],[10,3],[17,4]]);
+  assert.deepEqual(packet.input.sessions.map(s=>[s.daysAgo,s.checkin.effort]),sessions.slice(0,11).map(s=>[s.daysAgo,s.effort]));
   assert.match(packet.input.facts,/s02.activityTrainingLoad/);
-  assert.doesNotMatch(packet.input.facts,/s03.maxHrBpm|s05/);
+  assert.doesNotMatch(packet.input.facts,/s11.maxHrBpm|s12/);
   const value={
     headline:'Repeat the recent distance',explanation:'You ran {s01.distanceM} today and {s02.distanceM} earlier. The latest run registered {s01.maxHrBpm} at peak.',
     nextAction:'Try the same distance as {s03.distanceM} if comfortable.',cue:'At halfway, shorten the outing if the familiar {s04.distanceM} feels out of reach.',
