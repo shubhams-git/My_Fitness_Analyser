@@ -1,5 +1,12 @@
 # Decision register
 
+D61 - Keep Coaching input editing with its source, 28 November 2026.
+Event details live next to Goals, sensor settings next to Running Zones, and
+optional run intent lives in each session check-in. Coaching links to those
+editors and displays saved values. Only Update analysis starts coaching.
+Legacy Garmin FIT feedback and coaching preferences use targeted, owner-scoped
+database writes so the server never needs to resubmit a complete activity snapshot.
+
 D60 - Keep Training reads proportional to the screen, 27 November 2026.
 Keep one owner-scoped projection of legacy activity summaries, updated in
 the same transaction as library writes. Join current canonical and Journal

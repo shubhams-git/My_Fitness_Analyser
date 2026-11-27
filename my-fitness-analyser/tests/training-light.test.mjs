@@ -41,6 +41,7 @@ test('Training projection stays current on writes and excludes private detail an
       insert into public.fitness_garmin_credentials values('${owner}','private credential');`);
     await db.query('insert into fitness_libraries(owner_id,state) values($1,$2),($3,$4)',[owner,state('first'),other,state('second')]);
     await db.exec(await migration('20261127160000_training_light_snapshot.sql'));
+    await db.exec(await migration('20261128100000_focused_training_writes.sql'));
     const switchOwner=async id=>{
       await db.exec('set role authenticated');
       await db.query("select set_config('request.jwt.claim.sub',$1,false)",[id]);
@@ -59,7 +60,29 @@ test('Training projection stays current on writes and excludes private detail an
     const light=trainingDataset(Object.values(after.legacy.activities),after.legacy.feedback,{anchor,light:true});
     assert.deepEqual(light.summary,full.summary);
     assert.equal(light.sessions[0].checkinComplete,true);
+    const fit='fit-'+'a'.repeat(64);
+    const record=state(fit);
+    record.feedback[fit]={complete:false,note:'old'};
+    record.coachingPreferences={intents:{[fit]:'tempo'}};
+    await db.query('select commit_fitness_library(2,$1)',[record]);
+    const checkin={complete:true,intent:'easy_z2',note:'only stored privately'};
+    const saveSql='select save_legacy_activity_feedback($1,$2,$3) as revision';
+    assert.equal((await db.query(saveSql,[fit,0,checkin])).rows[0].revision,1);
+    await assert.rejects(db.query(saveSql,[fit,0,checkin]),e=>e.code==='PT409');
+    const lightAfterSave=(await snapshot()).legacy;
+    assert.deepEqual(lightAfterSave.feedback[fit],{complete:true});
+    await db.query('select save_coaching_preference($1,$2)',['hrSource','"wrist"']);
+    await db.query('select save_coaching_preference($1,$2)',['event',{name:'Road race',date:'2026-12-06',distanceM:8000}]);
+    await db.query('select save_coaching_preference($1,$2)',['event',null]);
+    assert.deepEqual((await snapshot()).legacy,lightAfterSave);
+    const saved=(await db.query('select revision,state from fitness_libraries')).rows[0];
+    assert.equal(saved.revision,7);
+    assert.deepEqual(saved.state.activities,record.activities);
+    assert.deepEqual(saved.state.originals,record.originals);
+    assert.deepEqual(saved.state.feedback[fit],{...checkin,revision:1});
+    assert.deepEqual(saved.state.coachingPreferences,{...record.coachingPreferences,event:null,hrSource:'wrist'});
     await switchOwner(other);
+    await assert.rejects(db.query(saveSql,[fit,1,checkin]),e=>e.code==='PT404');
     assert.equal((await snapshot()).garminConfigured,false);
     assert.deepEqual(Object.keys((await snapshot()).legacy.activities),['second']);
     await db.exec('set role anon');

@@ -61,3 +61,11 @@ export const RUN_INTENTS = {
   easy_z2:'Easy Zone 2', run_walk_z2:'Zone 2 run/walk', easy:'Easy aerobic',
   long:'Long run', tempo:'Tempo', threshold:'Threshold', interval:'Intervals', recovery:'Recovery', race:'Race'
 };
+
+// Older coaching preferences remain visible until a check-in explicitly sets or clears intent.
+export function recordedRunIntent(library, id, feedback = library.feedback?.[id]) {
+  const stored = library.coachingPreferences?.intents;
+  const legacy = library.activities?.[id]?.legacyAliases?.find(alias=>stored?.[alias]!=null);
+  const intent = feedback && Object.hasOwn(feedback, 'intent') ? feedback.intent : stored?.[id]??stored?.[legacy];
+  return typeof intent==='string'&&Object.hasOwn(RUN_INTENTS,intent)?intent:null;
+}

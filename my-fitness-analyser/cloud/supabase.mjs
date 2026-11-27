@@ -57,22 +57,34 @@ export class CloudLibrary extends LocalLibrary {
     const [snapshot,evidence]=await Promise.all([this.snapshot(),activityEvidence(this.api)]),data=structuredClone(snapshot.state);
     data.activityAliases={};
     for(const activity of evidence.activities){
-      for(const alias of activity.legacyAliases){data.activityAliases[alias]=activity.id;data.feedback[activity.id]??=data.feedback[alias];delete data.activities[alias];delete data.feedback[alias];}
+      for(const alias of activity.legacyAliases){data.activityAliases[alias]=activity.id;if(!data.feedback[activity.id]&&data.feedback[alias])data.feedback[activity.id]={...data.feedback[alias],revision:0};delete data.activities[alias];delete data.feedback[alias];}
       data.activities[activity.id]=activity;
     }
     Object.assign(data.feedback,evidence.feedback);
     data.activities=Object.fromEntries(Object.entries(data.activities).filter(([,a])=>!a.synthetic&&a.date>='2026-07-01'));
     return data;
   }
-  async save(id,draft,knownIds){
-    if(!knownIds.includes(id))throw new CloudError(404,'Activity was not found.');
-    if(!/^[0-9a-f-]{36}$/i.test(id))return super.save(id,draft,knownIds);
-    const value=validateFeedback(draft),expected=Number(draft.revision||0);
+  async save(id,draft){
+    const legacy=typeof id==='string'&&/^fit-[0-9a-f]{64}$/.test(id);
+    if(!legacy&&(typeof id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)))throw new CloudError(404,'Activity was not found.');
+    let value;
+    try{value=validateFeedback(draft);}catch(error){throw new CloudError(400,error.message);}
+    const expected=Number(draft.revision||0);
     if(!Number.isSafeInteger(expected)||expected<0)throw new CloudError(400,'Reload this check-in before saving.');
-    const response=await this.api.request('/rest/v1/rpc/save_activity_feedback',{method:'POST',body:{target_activity:id,expected_revision:expected,new_state:value}});
+    const rpc=legacy?'save_legacy_activity_feedback':'save_activity_feedback';
+    const response=await this.api.request('/rest/v1/rpc/'+rpc,{method:'POST',body:{target_activity:id,expected_revision:expected,new_state:value}});
+    if([403,404].includes(response.status))throw new CloudError(response.status,'This session could not be found in your private record.');
     if(response.status===409)throw new CloudError(409,'Your check-in changed on another device. Reload before saving.');
     if(!response.ok)throw new CloudError(503,'Your check-in could not be saved. Please retry.');
     return {...value,revision:Number(await response.json())};
+  }
+  async coachingSettings(){
+    const rows=await this.api.json('/rest/v1/fitness_libraries?select=event:state->coachingPreferences->event,hrSource:state->coachingPreferences->>hrSource');
+    return rows[0]??{event:null,hrSource:null};
+  }
+  async saveCoachingSetting(key,value){
+    const response=await this.api.request('/rest/v1/rpc/save_coaching_preference',{method:'POST',body:{preference:key,new_value:value}});
+    if(!response.ok)throw new CloudError(503,'This setting could not be saved. Please retry.');
   }
   async import(bytes,...args){if(decodeActivity(bytes).date<'2026-07-01')throw new CloudError(400,'This app currently keeps activity history from July 2026 onwards.');return super.import(bytes,...args);}
   async mutate(fn){

@@ -1,5 +1,5 @@
 import { recoveryMetrics } from '../prototypes/garmin-recovery.mjs';
-import { RUN_INTENTS } from '../prototypes/activity-kind.js';
+import { RUN_INTENTS, recordedRunIntent } from '../prototypes/activity-kind.js';
 import { activityCoachingAnalytics } from '../prototypes/garmin-coaching.mjs';
 import { distanceAxis } from '../prototypes/activity-analysis.js';
 import { shiftDay } from '../prototypes/goal-model.js';
@@ -66,7 +66,7 @@ export function addCoachingDecisionEvidence(content, { library, data, anchor, se
     row.kind = classifications.get(session.id);
     if (row.kind !== 'run') continue;
     const ref = row.ref, activity = library.activities[session.id];
-    const intent = library.coachingPreferences?.intents?.[session.id];
+    const intent = recordedRunIntent(library,session.id);
     if (Object.hasOwn(RUN_INTENTS,intent)) row.intent = intent;
     if (['easy_z2','run_walk_z2'].includes(intent)) add(ref+'.intentZone','Intended heart-rate zone',2,'zone',[ref]);
     const answers = library.feedback[session.id]?.answers;
@@ -118,7 +118,7 @@ export function addCoachingDecisionEvidence(content, { library, data, anchor, se
       add(row.ref + '.halfHrChange', 'Second-half minus first-half heart rate', second.heart - first.heart, 'bpm', [row.ref]);
   }
 
-  const easyPaces = runs.filter(s=>age(s.date)<28 && intensityBucket(s,library.activities[s.id],library.coachingPreferences?.intents?.[s.id])==='zoneTwo')
+  const easyPaces = runs.filter(s=>age(s.date)<28 && intensityBucket(s,library.activities[s.id],recordedRunIntent(library,s.id))==='zoneTwo')
     .map(s=>s.paceSPerKm).filter(Number.isFinite).sort((a,b)=>a-b);
   if(easyPaces.length) add('volume.28d.recent.medianZoneTwoPace','Median pace of recent Zone Two runs',average(easyPaces.slice(Math.floor((easyPaces.length-1)/2),Math.floor(easyPaces.length/2)+1)),'s/km');
   const paces = runs.map(s => s.paceSPerKm).filter(Number.isFinite).sort((a, b) => a - b);
@@ -202,7 +202,7 @@ export function addCoachingDecisionEvidence(content, { library, data, anchor, se
     const walks = candidates.filter(s => s.nativeKind==='walk' && s.date >= monday);
     let easy = 0, harder = 0;
     for (const s of counted) {
-      const intent = library.coachingPreferences?.intents?.[s.id];
+      const intent = recordedRunIntent(library,s.id);
       const bucket=intensityBucket(s,library.activities[s.id],intent);
       if(bucket==='zoneTwo')easy+=s.distanceM??0;
       if(bucket==='quality')harder+=s.distanceM??0;

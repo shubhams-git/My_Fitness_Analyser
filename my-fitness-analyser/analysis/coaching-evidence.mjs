@@ -1,3 +1,4 @@
+import { recordedRunIntent } from '../prototypes/activity-kind.js';
 import { addCoachingDecisionEvidence } from './decision-evidence.mjs';
 import {appendGoalEvidence} from './goal-evidence.mjs';
 import {zoneShares,zoneAt,aggregateZones} from '../prototypes/zone-model.js';
@@ -84,7 +85,7 @@ export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],g
   const activity=library.activities[s.id],cadence=activity?.cadence;
   return s.nativeKind==='run'&&Number.isFinite(s.distanceM)&&s.distanceM<250&&
    (Number.isFinite(s.durationS)&&s.durationS<120||Number.isFinite(cadence)&&cadence<100)&&
-   !library.coachingPreferences?.intents?.[s.id]&&!s.checkinComplete&&!s.discomfort&&
+   !recordedRunIntent(library,s.id)&&!s.checkinComplete&&!s.discomfort&&
    !Number.isFinite(activity?.fitCoaching?.garminRpe)&&!Number.isFinite(activity?.fitCoaching?.garminFeel);
  };
  const eligible=data.sessions.filter(s=>decisionEvidence?['run','walk'].includes(s.nativeKind)&&!isMicro(s):s.run&&(!wholeTraining||s.garminOutdoor));

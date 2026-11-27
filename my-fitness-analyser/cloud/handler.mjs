@@ -6,7 +6,7 @@ import { acceptInvitation,authOptions,authorize,finishAuth,register,requireOrigi
 import { GarminCredentials } from './garmin-credentials.mjs';
 import { GarminSync } from '../prototypes/garmin.mjs';
 import { trainingDataset } from '../prototypes/training-data.mjs';
-import { activityKind, garminTrainingKind, RUN_INTENTS } from '../prototypes/activity-kind.js';
+import { activityKind, recordedRunIntent } from '../prototypes/activity-kind.js';
 import { CloudJournal,journalProjection,localDay } from './journal.mjs';
 import { WeightIntelligence } from './weight-intelligence.mjs';
 import { TrainingIntelligence,recentStrength } from './intelligence.mjs';
@@ -61,6 +61,7 @@ export async function privateHandler(request,response,route,{configReader=cloudC
       throw new CloudError(428,'Connect Garmin in Account to finish setting up your record.');
     if(route==='goals'&&['GET','POST'].includes(request.method)){const goals=new CloudGoals(api);send(200,request.method==='GET'?await goals.snapshot():await goals.save(JSON.parse((await readBody(request,8192)).toString())));return;}
     if(route==='zones'&&['GET','POST'].includes(request.method)){const zones=new CloudZones(api);send(200,request.method==='GET'?await zones.snapshot():await zones.save(JSON.parse((await readBody(request,8192)).toString())));return;}
+    if(route==='coaching-input'&&request.method==='GET'){send(200,await library.coachingSettings());return;}
     if(route==='coaching-input'&&request.method==='POST'){
       const input=JSON.parse((await readBody(request,4096)).toString())||{};
       if(input.action==='event'){
@@ -71,27 +72,11 @@ export async function privateHandler(request,response,route,{configReader=cloudC
           !Number.isFinite(Date.parse(event.date))||new Date(event.date).toISOString().slice(0,10)!==event.date||
           !Number.isInteger(event.distanceM)||event.distanceM<100||event.distanceM>500000))
           throw new CloudError(400,'Enter an event date and a distance from 0.1 to 500 km.');
-        await library.mutate(data=>{
-          data.coachingPreferences={...data.coachingPreferences,event:event&&{date:event.date,distanceM:event.distanceM,...(name?{name}:{})}};
-        });
+        await library.saveCoachingSetting('event',event&&{date:event.date,distanceM:event.distanceM,...(name?{name}:{})});
       }else if(input.action==='hr-source'){
         if(![null,'wrist','chest strap','mixed'].includes(input.source))
           throw new CloudError(400,'Choose a heart-rate source from the list.');
-        await library.mutate(data=>{
-          data.coachingPreferences={...data.coachingPreferences,hrSource:input.source};
-        });
-      }else if(input.action==='intent'){
-        const data=await library.read();
-        const id=input.id;
-        if(typeof id!=='string'||!Object.hasOwn(data.activities,id))throw new CloudError(404,'Activity was not found.');
-        if(garminTrainingKind(data.activities[id])!=='run')throw new CloudError(400,'Choose a Garmin-recorded run.');
-        if(input.intent!==null&&!Object.hasOwn(RUN_INTENTS,input.intent))throw new CloudError(400,'Choose a running intent.');
-        await library.mutate(state=>{
-          const prefs=state.coachingPreferences??={};
-          const intents=prefs.intents??={};
-          if(input.intent===null)delete intents[id];
-          else Object.defineProperty(intents,id,{value:input.intent,enumerable:true,writable:true,configurable:true});
-        });
+        await library.saveCoachingSetting('hrSource',input.source);
       }else throw new CloudError(400,'Choose a coaching setting to update.');
       send(200,{saved:true});return;
     }
@@ -196,10 +181,10 @@ export async function privateHandler(request,response,route,{configReader=cloudC
         const {id,title,date,sport,source,distance,timer,moving,elapsed,running}=row;
         return {id,title,date,sport,source,kind:activityKind(row),distance,timer,moving,elapsed,running};
       }):full;
-      const feedback=activity?{[id]:data.feedback[id]}:data.feedback;
+      const feedback=activity?{[id]:{...data.feedback[id],intent:recordedRunIntent(data,id)}}:data.feedback;
       send(200,{mapTilerBrowserKey:env.MAPTILER_BROWSER_KEY?.trim()||null,zoneVersions,activities,activity,activityAliases:data.activityAliases,defaultId,feedback,viewer:api.user,mode:'private-training-record',localLibrary:true,cloudLibrary:true,importLimitMB:3.5,garmin:{...data.garminSync,configured:garminConfigured,running:false}});return;
     }
-    if(route==='feedback'&&request.method==='POST'){const body=JSON.parse((await readBody(request)).toString()),data=await library.read();send(200,await library.save(body.id,body.draft,Object.keys(data.activities)));return;}
+    if(route==='feedback'&&request.method==='POST'){const body=JSON.parse((await readBody(request,8192)).toString());send(200,await library.save(body?.id,body?.draft));return;}
     if(route==='import'&&request.method==='POST'){send(200,await library.import(await readBody(request)));return;}
     if(route==='restore'&&request.method==='POST'){send(200,await library.restore(JSON.parse((await readBody(request)).toString())));return;}
     if(route==='sync'&&request.method==='POST'){

@@ -2,6 +2,7 @@ import {mountGoals} from './goals-view.js';
 import {mountZoneSettings} from './zone-settings.js';
 import { privateJson,refreshView } from './session.js';
 import { mountCoaching } from './coaching.js';
+import { heartRateSources } from './coaching-content.js';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const chevron = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 const disclosure = (title, body) => `<details class="ac-disclosure"><summary><h3>${title}</h3>${chevron}</summary><div class="ac-task-body">${body}</div></details>`;
@@ -61,7 +62,9 @@ const accountMarkup = `
     <h2>Goals & running zones</h2>
     <div class="ac-group-body">
       <section id="goals" class="zn-settings" aria-label="Your goals"></section>
+      <section id="upcoming-event" class="zn-settings ac-coaching-setting" tabindex="-1"><h2>Upcoming event</h2><p role="status">Loading settings...</p></section>
       <section id="running-zones" class="zn-settings" aria-label="Your running zones"></section>
+      <section id="heart-rate-source" class="zn-settings ac-coaching-setting" tabindex="-1"><h2>Heart-rate source</h2><p role="status">Loading settings...</p></section>
     </div>
   </section>
   <section class="ac-group" id="privacy" tabindex="-1">
@@ -103,6 +106,84 @@ const accountMarkup = `
     </div>
   </section>
 </main>`;
+
+const coachingSettingsUrl='/api/private?route=coaching-input';
+async function mountTrainingInputs(eventSection,sourceSection,signal){
+ const fields = [
+  {root:eventSection,heading:'Upcoming event',action:'event',fields:settings=>`
+   <div class="ac-coaching-fields">
+    <label class="ac-event-name">Event name <input type="text" name="name" maxlength="80" value="${esc(settings.event?.name)}"></label>
+    <label>Date <input type="date" name="date" required value="${esc(settings.event?.date)}"></label>
+    <label>Distance (km) <input type="number" name="distance" min="0.1" max="500" step="0.001" required value="${settings.event?settings.event.distanceM/1000:''}"></label>
+   </div>`,
+   value:fields=>({event:{name:fields.name.trim(),date:fields.date,distanceM:Math.round(Number(fields.distance)*1000)}}),
+   clear:settings=>Boolean(settings.event),success:'Event saved.'},
+  {root:sourceSection,heading:'Heart-rate source',action:'hr-source',fields:settings=>`
+   <label>Usual sensor for your runs <select name="source"><option value="">Unknown</option>
+    ${Object.entries(heartRateSources).map(([value,label])=>`<option value="${value}"${settings.hrSource===value?' selected':''}>${label}</option>`).join('')}
+   </select></label>`,
+   value:fields=>({source:fields.source||null}),success:'Heart-rate source saved.'}
+ ];
+ let settings;
+ try{settings=await privateJson(coachingSettingsUrl,{signal});}
+ catch(error){
+  if(signal.aborted)return;
+  for(const {root} of fields){
+   const status=root.querySelector('[role=status]');
+   if(!status)continue;
+   status.textContent=error.message+' ';
+   const retry=document.createElement('button');
+   retry.type='button';retry.className='text-button';retry.textContent='Try again';
+   retry.onclick=()=>{
+    for(const entry of fields)entry.root.querySelector('[role=status]').textContent='Loading settings...';
+    void mountTrainingInputs(eventSection,sourceSection,signal);
+   };
+   status.append(retry);
+  }
+  return;
+ }
+ if(signal.aborted)return;
+ function render(config,message=''){
+  const {root,heading,action}=config;
+  root.innerHTML=`<h2>${heading}</h2><form class="zn-form">
+    <fieldset>${config.fields(settings)}<div class="zn-actions">
+     <button class="secondary-button" type="submit">${action==='event'?'Save event':'Save heart-rate source'}</button>
+     ${config.clear?.(settings)?'<button type="button" class="text-button" data-remove-event>Remove event</button>':''}
+    </div></fieldset><p class="zn-status" role="status">${message}</p></form>`;
+  const form=root.querySelector('form'),status=form.querySelector('[role=status]');
+  async function save(data,success){
+   const fieldset=form.querySelector('fieldset');
+   fieldset.disabled=true;
+   status.setAttribute('role','status');
+   status.textContent='Saving...';
+   try{
+    await privateJson(coachingSettingsUrl,{method:'POST',signal,headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({action,...data})});
+    if(signal.aborted)return;
+    if(action==='event'){
+     settings.event=data.event;
+     const removeButton=form.querySelector('[data-remove-event]');
+     if(Boolean(removeButton)!==Boolean(data.event)){
+      render(config,success);
+      root.querySelector(data.event?'[type=submit]':'[name=name]').focus({preventScroll:true});
+      return;
+     }
+    }else settings.hrSource=data.source;
+    status.textContent=success;
+   }catch(error){
+    if(!signal.aborted){status.setAttribute('role','alert');status.textContent=error.message;}
+   }finally{fieldset.disabled=false;}
+  }
+  form.onsubmit=event=>{
+   event.preventDefault();
+   void save(config.value(Object.fromEntries(new FormData(form))),config.success);
+  };
+  const remove=form.querySelector('[data-remove-event]');
+  if(remove)remove.onclick=()=>void save({event:null},'Event removed.');
+ }
+ fields.forEach(config=>render(config));
+}
+
 export function mountAccount({root,data,signal}){
 root.innerHTML=accountMarkup;
 const $=selector=>root.querySelector(selector);
@@ -167,5 +248,6 @@ $('#password-form').addEventListener('submit',async event=>{event.preventDefault
 showProfile(data);
 void mountZoneSettings($('#running-zones'));
 void mountGoals($('#goals'));
+void mountTrainingInputs($('#upcoming-event'),$('#heart-rate-source'),signal);
 void mountCoaching(coach,{settings:true,signal});
 }

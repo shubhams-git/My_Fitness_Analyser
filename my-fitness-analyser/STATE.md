@@ -1,6 +1,6 @@
 # Current state
 
-Updated: 27 November 2026 (Australia/Sydney)
+Updated: 28 November 2026 (Australia/Sydney)
 Production increment: Training read recovery and evidence-led coaching
 
 Training asks OpenRouter for a coaching decision from a bounded evidence
@@ -27,6 +27,14 @@ transactional write refresh. Progress retains the detailed route, zone and
 best-effort calculations. The largest production legacy snapshot measured
 7,433,559 bytes uncompressed. Its compact projection measured 31,271 bytes.
 Training revalidates saved tab data on return and every 30 seconds while visible.
+
+Coaching shows read-only event, heart-rate source and recent run intent.
+Account owns event and sensor edits, and the session check-in owns intent.
+Saving any input leaves analysis generation to the Update analysis button.
+The focused-write migration was applied to production. It preserves legacy FIT
+feedback revisions and updates the Training projection without rebuilding routes.
+Phone-sized Chromium verified the edit links, draft recovery on failed save,
+and the refreshed Coaching inputs using synthetic records.
 
 Next action: measure cold and return visits on the owner's physical iPhone.
 

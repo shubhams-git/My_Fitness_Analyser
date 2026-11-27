@@ -32,16 +32,6 @@ export function coachingContent(review){
   ${easy?`<p>${esc(formatFact(easy))} Zone 2 base distance</p>`:''}
   ${harder?`<p>${esc(formatFact(harder))} moderate or hard run distance</p>`:''}
   ${walk?`<p>${esc(formatFact(walk))} separately recorded walking</p>`:''}</section>`:'';
- const intentFields=review.evidence.sessions.filter(session=>session.kind==='run'&&review.mapping[session.ref]).slice(0,10).map(session=>{
-  const {ref,daysAgo,intent}=session;
-  const distance=facts.get(ref+'.distanceM');
-  const when=daysAgo===0?'Today':daysAgo===1?'Yesterday':daysAgo+' days ago';
-  return `<label>Run ${esc(ref)} · ${esc(when)}${distance?' · '+esc(formatFact(distance)):''}
-  <select data-coaching-intent="${esc(review.mapping[ref])}">
-  <option value="">Intent not set</option>
-  ${Object.entries(RUN_INTENTS).map(([id,label])=>`<option value="${id}"${id===intent?' selected':''}>${esc(label)}</option>`).join('')}
-  </select></label>`;
- }).join('');
  const proof=(ids,heading)=>{
   const measurements=ids.map(id=>facts.get(id)).filter(Boolean);
   const refs=[...new Set(measurements.flatMap(f=>f.sessionIds||[]))].filter(ref=>review.mapping[ref]);
@@ -76,7 +66,34 @@ export function coachingContent(review){
     ${proof(f.factIds,f.headline)}</article>`).join('')}
   </details>`:''}
   ${charts.map(comparison).join('')}
-  ${absoluteChanges&&intentFields?`<details class="ai-evidence"><summary>Set your run intent</summary>${intentFields}</details>`:''}
   ${enrichment?`<div class="ai-knowledge"><h4>Additional context</h4><p>${prose(enrichment.explanation)}</p><p>${prose(enrichment.nextCheck)}</p>${proof(enrichment.factIds,'Additional context')}<p>${esc(enrichment.worthKnowing)}</p></div>`:''}
   <p class="ai-fine ai-credit">Updated ${esc(new Date(review.generatedAt).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}))} · ${review.model?'OpenRouter coaching':'Run record'}</p>`;
+}
+
+const eventDate = new Intl.DateTimeFormat('en-AU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+export const heartRateSources = {wrist:'Wrist','chest strap':'Chest strap',mixed:'Mixed'};
+
+export function coachingContext(review, settings={}){
+ const {event,hrSource}=settings;
+ const eventSummary=event&&Number.isFinite(Date.parse(event.date))
+  ? [eventDate.format(new Date(event.date)),formatFact({unit:'m',value:event.distanceM})].join(' · ')
+  : null;
+ const mapping=review?.mapping??{};
+ const facts=new Map((review?.evidence?.facts??[]).map(f=>[f.id,f]));
+ const runs=(review?.evidence?.sessions??[]).filter(s=>s.kind==='run'&&mapping[s.ref]).slice(0,10);
+ const intentRows=runs.map(({ref,daysAgo,intent})=>{
+  const distance=facts.get(ref+'.distanceM');
+  const when=daysAgo===0?'Today':daysAgo===1?'Yesterday':Number.isFinite(daysAgo)?daysAgo+' days ago':'Recent run';
+  const label=when+(distance?' · '+formatFact(distance):'');
+  const selected=Object.hasOwn(RUN_INTENTS,intent)?RUN_INTENTS[intent]:null;
+  return `<li class="ai-context-row"><div><strong>${esc(label)}</strong><span>${esc(selected??'Intent not set')}</span></div>
+   <a href="/app.html?activity=${encodeURIComponent(mapping[ref])}&amp;edit=1#run-intent" aria-label="${selected?'Edit':'Add'} intent in the check-in for ${esc(label)}">${selected?'Edit intent':'Add intent'}</a></li>`;
+ }).join('');
+ return `<details class="ai-evidence ai-context"><summary>Coaching inputs</summary>
+  <ul><li class="ai-context-row"><div><strong>Upcoming event</strong>${eventSummary?`${event.name?`<span>${esc(event.name)}</span>`:''}<span>${esc(eventSummary)}</span>`:'<span>No event set</span>'}</div>
+   <a href="/account#upcoming-event">${event?'Edit event':'Add event'}</a></li>
+  <li class="ai-context-row"><div><strong>Heart-rate source</strong><span>${esc(Object.hasOwn(heartRateSources,hrSource)?heartRateSources[hrSource]:'Unknown')}</span></div>
+   <a href="/account#heart-rate-source">${hrSource?'Edit source':'Set source'}</a></li></ul>
+  ${runs.length?`<h4>Recent run intent</h4><ul>${intentRows}</ul>`:''}
+ </details>`;
 }

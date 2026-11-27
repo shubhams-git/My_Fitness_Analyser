@@ -3,7 +3,7 @@ import test from 'node:test';
 import { coachingEvidence } from '../analysis/coaching-evidence.mjs';
 import { coachingResponseSchema, decisionReport, normalizeDecisionDraft, providerEvidence, recordedDecision, salvageDecisionFindings, validateDecision } from '../analysis/coaching-decision.mjs';
 import { syntheticCoachingFixture } from '../scripts/synthetic-coaching.mjs';
-import { coachingContent, formatFact } from '../prototypes/coaching-content.js';
+import { coachingContent, coachingContext, formatFact } from '../prototypes/coaching-content.js';
 
 test('decision evidence keeps movement separate and prioritizes pain, event and weekly goals', () => {
   const anchor = '2026-11-27';
@@ -49,6 +49,12 @@ test('decision evidence keeps movement separate and prioritizes pain, event and 
   assert.equal(input.athlete.hrSource,'wrist');
   assert.deepEqual(input.sessions.map(s=>s.ref),['s01','s02','s03']);
   assert.equal(input.sessions[1].intent,'run_walk_z2');
+  library.feedback[sessions[1].id]={intent:'tempo'};
+  assert.equal(build().content.sessions[1].intent,'tempo');
+  library.feedback[sessions[1].id]={intent:null};
+  assert.equal(build().content.sessions[1].intent??null,null);
+  assert.equal(build().content.sessions[1].kind,'run');
+  delete library.feedback[sessions[1].id];
   assert.equal(input.sessions[1].garminBenefit,'base');
   assert.deepEqual(input.otherWorkouts.map(s=>s.sport),['walking']);
   assert.doesNotMatch(input.facts,/walkLikeCurrent|runShare|runOnlyCurrent/);
@@ -75,32 +81,33 @@ test('decision validation rejects made-up numbers, unknown citations, filler and
   ]) assert.throws(()=>validateDecision({...valid,explanation},facts,'pattern'));
 });
 
-test('coaching input persists an owner event and run intent without modifying existing run feedback', async () => {
+test('coaching settings and session check-ins have separate save routes', async () => {
   const { privateHandler } = await import('../cloud/handler.mjs');
   const id = 'fixture-run';
   const record = { activities:{[id]:{source:'Garmin Connect',sport:'Run'},walk:{source:'Garmin Connect',sport:'Walk'}}, feedback:{[id]:{revision:2,note:'Private note'}} };
   const origin = 'https://example.test';
   const api = { config:{owner:'fixture-owner'} };
   const library = {
-    read:async()=>record, mutate:async change=>change(record)
+    coachingSettings:async()=>record.coachingPreferences,
+    saveCoachingSetting:async(key,value)=>{record.coachingPreferences={...record.coachingPreferences,[key]:value};},
+    save:async(id,draft)=>{record.feedback[id]=draft;return draft;}
   };
-  async function post(body) {
+  async function call(body,route='coaching-input',method='POST') {
     const response={setHeader(){},end(payload){this.body=JSON.parse(payload);}};
-    await privateHandler({method:'POST',headers:{origin},body},response,'coaching-input',{
+    await privateHandler({method,headers:{origin},body},response,route,{
       env:{FITNESS_CLOUD_ENABLED:'1'},configReader:()=>({origin}),auth:async()=>api,libraryFactory:()=>library
     });
     return response;
   }
   const event={name:'Hallora 8 km',date:'2026-12-06',distanceM:8000};
-  assert.equal((await post({action:'event',event})).statusCode,200);
-  assert.deepEqual(record.coachingPreferences.event,event);
-  assert.equal((await post({action:'intent',id,intent:'easy_z2'})).statusCode,200);
-  assert.equal(record.coachingPreferences.intents[id],'easy_z2');
-  assert.equal((await post({action:'intent',id:'another-member',intent:'tempo'})).statusCode,404);
-  assert.equal((await post({action:'intent',id:'walk',intent:'easy_z2'})).statusCode,400);
-  assert.equal((await post({action:'kind',id,kind:'walk-like'})).statusCode,400);
-  assert.equal((await post({action:'checkin',id})).statusCode,400);
+  assert.equal((await call({action:'event',event})).statusCode,200);
+  assert.equal((await call({action:'hr-source',source:'wrist'})).statusCode,200);
+  assert.deepEqual((await call(undefined,'coaching-input','GET')).body,{event,hrSource:'wrist'});
+  assert.equal((await call({action:'intent',id,intent:'easy_z2'})).statusCode,400);
   assert.deepEqual(record.feedback[id],{revision:2,note:'Private note'});
+  const draft={...record.feedback[id],intent:'easy_z2'};
+  assert.deepEqual((await call({id,draft},'feedback')).body,draft);
+  assert.deepEqual(record.feedback[id],draft);
 });
 
 test('the latest ten runs keep their check-ins and citations extend past the displayed picks', () => {
@@ -238,4 +245,19 @@ test('coaching shows a distinct, fact-backed teaching card and discards unsafe o
   for(const body of ['The last run covered {s01.distanceM}.','The unseen pace was {unknown.pace}.','The pace was 180.','Sleep was below baseline. The median pace was {history.medianRunPace}.'])
     assert.equal(validateDecision({...valid,insight:{...insight,body}},facts,'pattern').insight,null);
   assert.match(decisionReport(valid,'test',facts).insight.body,/median recorded run pace/);
+});
+
+test('coaching links to the settings and the precise run without offering inline editors',()=>{
+ const review={mapping:{s01:'fit-one',s02:'fit-two'},evidence:{facts:[],sessions:[
+  {ref:'s01',kind:'run',daysAgo:0,intent:'easy_z2'},{ref:'s02',kind:'run',daysAgo:1}
+ ]}};
+ const markup=coachingContext(review,{event:{name:'Run & race',date:'2026-12-06',distanceM:8000},hrSource:'wrist'});
+ assert.match(markup,/Run &amp; race.*6 Dec 2026.*8 km/);
+ assert.match(markup,/\/account#upcoming-event/);
+ assert.match(markup,/\/account#heart-rate-source/);
+ assert.match(markup,/Easy Zone 2/);
+ assert.match(markup,/Intent not set/);
+ assert.match(markup,/activity=fit-one&amp;edit=1#run-intent/);
+ assert.match(markup,/activity=fit-two&amp;edit=1#run-intent/);
+ assert.doesNotMatch(markup,/<(?:form|input|select|button)\b/);
 });

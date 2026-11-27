@@ -1,3 +1,4 @@
+import { RUN_INTENTS } from './activity-kind.js';
 import {fitCoachingAnalytics} from './garmin-coaching.mjs';
 import {activityKind,activityLabels} from './activity-kind.js';
 import { readFile, mkdir, writeFile, rename } from 'node:fs/promises';
@@ -48,7 +49,8 @@ export function validateFeedback(draft) {
   const a=draft?.answers;
   if(!a||!/^([1-9]|10)$/.test(String(a.effort))||!['sentences','phrases','few-words'].includes(a.breathing)||!['none','mild','affected'].includes(a.discomfort)||!['plenty','right','limit'].includes(a.finish))throw new Error('Answer all four check-in questions.');
   if(a.discomfort!=='none'&&!['shin','knee','ankle','foot','hip','other'].includes(draft.location))throw new Error('Choose where you felt discomfort.');
-  return {answers:{effort:String(a.effort),breathing:a.breathing,discomfort:a.discomfort,finish:a.finish},location:a.discomfort==='none'?null:draft.location,note:String(draft.note||'').slice(0,500),context:(Array.isArray(draft.context)?draft.context:[]).filter(x=>['Heat','Poor sleep','Busy day','New shoes'].includes(x)),complete:true,pending:false,savedAt:new Date().toISOString()};
+  if(draft.intent!=null&&(typeof draft.intent!=='string'||!Object.hasOwn(RUN_INTENTS,draft.intent)))throw new Error('Choose a running intent from the list.');
+  return {...(Object.hasOwn(draft,'intent')?{intent:draft.intent??null}:{}),answers:{effort:String(a.effort),breathing:a.breathing,discomfort:a.discomfort,finish:a.finish},location:a.discomfort==='none'?null:draft.location,note:String(draft.note||'').slice(0,500),context:(Array.isArray(draft.context)?draft.context:[]).filter(x=>['Heat','Poor sleep','Busy day','New shoes'].includes(x)),complete:true,pending:false,savedAt:new Date().toISOString()};
 }
 
 export class LocalLibrary {
@@ -60,7 +62,7 @@ export class LocalLibrary {
   async importMass(incoming,expectedDigest){return this.mutate(data=>{if(expectedDigest!==massDigest(data.mass))throw new Error('Your journal changed. Review this file again before importing.');const merged=mergeMass(data.mass,incoming);data.mass=merged.state;return {counts:merged.counts,duplicate:merged.duplicate};});}
   async importGarmin(bytes,id,detail){const incoming=applyGarmin(decodeActivity(bytes),id,detail);return this.mutate(data=>{
     const alias=Object.values(data.activities).find(a=>a.provider?.id===String(id));const same=Object.values(data.activities).find(a=>a.sourceHash===incoming.sourceHash);const existing=alias||same;
-    if(alias&&same&&alias.id!==same.id){const content=d=>JSON.stringify([d.answers,d.location,d.note,d.context]);if(data.feedback[alias.id]&&data.feedback[same.id]&&content(data.feedback[alias.id])!==content(data.feedback[same.id]))throw new Error('Two check-ins need review before these source records can be merged.');data.feedback[alias.id]??=data.feedback[same.id];delete data.feedback[same.id];delete data.activities[same.id];}
+    if(alias&&same&&alias.id!==same.id){const content=d=>JSON.stringify([d.answers,d.location,d.note,d.context,d.intent]);if(data.feedback[alias.id]&&data.feedback[same.id]&&content(data.feedback[alias.id])!==content(data.feedback[same.id]))throw new Error('Two check-ins need review before these source records can be merged.');data.feedback[alias.id]??=data.feedback[same.id];delete data.feedback[same.id];delete data.activities[same.id];}
     if(existing)incoming.id=existing.id;
     const outcome=!existing?'imported':existing.sourceHash===incoming.sourceHash&&existing.provider&&providerSignature(existing.provider.detail)===providerSignature(detail)?'unchanged':'updated';
     data.activities[incoming.id]=incoming;data.originals[incoming.sourceHash]=bytes.toString('base64');return outcome;

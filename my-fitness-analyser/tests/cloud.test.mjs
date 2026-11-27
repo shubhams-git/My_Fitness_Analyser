@@ -77,3 +77,21 @@ test('Training overlaps membership-checked data loading with account verificatio
   await assert.rejects(authorize(request,response(),config,{trainingSnapshot:true,fetcher:async url=>
     url.endsWith('/user')?new Response(null,{status:401}):Response.json({legacy:{activities:{}}})}),{status:401});
 });
+
+test('Garmin FIT feedback sends only the check-in and uses owner-scoped revision checks',async()=>{
+  const fit='fit-'+'a'.repeat(64),uuid='11111111-1111-4111-8111-111111111111',calls=[];
+  const api={config,request:async(path,{body})=>{calls.push({path,body});return Response.json(2);}};
+  const library=new CloudLibrary(api);
+  const draft={answers:{effort:'2',breathing:'sentences',discomfort:'none',finish:'plenty'},intent:'easy_z2',revision:1};
+  const result=await library.save(fit,draft);
+  assert.equal(result.intent,'easy_z2');
+  assert.equal(result.revision,2);
+  const {revision,...saved}=result;
+  assert.deepEqual(calls[0],{path:'/rest/v1/rpc/save_legacy_activity_feedback',body:{
+    target_activity:fit,expected_revision:1,new_state:saved
+  }});
+  const cleared=await library.save(uuid,{...draft,intent:null});
+  assert.equal(cleared.intent,null);
+  assert.equal(calls[1].path,'/rest/v1/rpc/save_activity_feedback');
+  await assert.rejects(library.save(fit,{...draft,intent:'not-an-intent'}),error=>error.status===400);
+});
