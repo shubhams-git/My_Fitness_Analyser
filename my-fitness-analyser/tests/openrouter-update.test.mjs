@@ -187,6 +187,8 @@ test('Update Analysis rotates directly through configured keys on every explicit
       })]);
       assert.match(markup, /Enable Training sharing in AI settings to get a coaching brief.*?<\/p>/s);
       assert.match(markup, /Supporting evidence/);
+      assert.match(markup, /Log how each run felt for more useful analysis\.<\/p><button[^>]*>Update analysis<\/button>/);
+      assert.doesNotMatch(markup, /data-coaching-input="checkin"|Save check-in and update analysis/);
       assert.equal(requests, 18);
     } finally {
       Object.assign(globalThis, originals);

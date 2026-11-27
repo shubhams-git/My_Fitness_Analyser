@@ -80,30 +80,18 @@ export async function privateHandler(request,response,route,{configReader=cloudC
         await library.mutate(data=>{
           data.coachingPreferences={...data.coachingPreferences,hrSource:input.source};
         });
-      }else if(input.action==='intent'||input.action==='checkin'){
+      }else if(input.action==='intent'){
         const data=await library.read();
         const id=input.id;
         if(typeof id!=='string'||!Object.hasOwn(data.activities,id))throw new CloudError(404,'Activity was not found.');
-        if(input.action==='intent'){
-          if(garminTrainingKind(data.activities[id])!=='run')throw new CloudError(400,'Choose a Garmin-recorded run.');
-          if(input.intent!==null&&!Object.hasOwn(RUN_INTENTS,input.intent))throw new CloudError(400,'Choose a running intent.');
-          await library.mutate(state=>{
-            const prefs=state.coachingPreferences??={};
-            const intents=prefs.intents??={};
-            if(input.intent===null)delete intents[id];
-            else Object.defineProperty(intents,id,{value:input.intent,enumerable:true,writable:true,configurable:true});
-          });
-        }else{
-          const current=data.feedback[id];
-          if(Number(current?.revision??0)!==input.revision)throw new CloudError(409,'Your check-in changed. Reload and try again.');
-          const {breathing,finish,discomfort,effort}=input.answers??{};
-          try{
-            await library.save(id,{...current,revision:input.revision,answers:{breathing,finish,discomfort,effort},location:input.location},[id]);
-          }catch(error){
-            if(error instanceof CloudError)throw error;
-            throw new CloudError(400,error.message);
-          }
-        }
+        if(garminTrainingKind(data.activities[id])!=='run')throw new CloudError(400,'Choose a Garmin-recorded run.');
+        if(input.intent!==null&&!Object.hasOwn(RUN_INTENTS,input.intent))throw new CloudError(400,'Choose a running intent.');
+        await library.mutate(state=>{
+          const prefs=state.coachingPreferences??={};
+          const intents=prefs.intents??={};
+          if(input.intent===null)delete intents[id];
+          else Object.defineProperty(intents,id,{value:input.intent,enumerable:true,writable:true,configurable:true});
+        });
       }else throw new CloudError(400,'Choose a coaching setting to update.');
       send(200,{saved:true});return;
     }

@@ -75,15 +75,14 @@ test('decision validation rejects made-up numbers, unknown citations, filler and
   ]) assert.throws(()=>validateDecision({...valid,explanation},facts,'pattern'));
 });
 
-test('coaching input persists an owner event and run intent and keeps existing check-in notes', async () => {
+test('coaching input persists an owner event and run intent without modifying existing run feedback', async () => {
   const { privateHandler } = await import('../cloud/handler.mjs');
   const id = 'fixture-run';
   const record = { activities:{[id]:{source:'Garmin Connect',sport:'Run'},walk:{source:'Garmin Connect',sport:'Walk'}}, feedback:{[id]:{revision:2,note:'Private note'}} };
   const origin = 'https://example.test';
   const api = { config:{owner:'fixture-owner'} };
   const library = {
-    read:async()=>record, mutate:async change=>change(record),
-    save:async (activity,draft)=>{record.feedback[activity]=draft;}
+    read:async()=>record, mutate:async change=>change(record)
   };
   async function post(body) {
     const response={setHeader(){},end(payload){this.body=JSON.parse(payload);}};
@@ -100,11 +99,8 @@ test('coaching input persists an owner event and run intent and keeps existing c
   assert.equal((await post({action:'intent',id:'another-member',intent:'tempo'})).statusCode,404);
   assert.equal((await post({action:'intent',id:'walk',intent:'easy_z2'})).statusCode,400);
   assert.equal((await post({action:'kind',id,kind:'walk-like'})).statusCode,400);
-  const answers={breathing:'sentences',finish:'plenty',discomfort:'none',effort:'4'};
-  assert.equal((await post({action:'checkin',id,revision:1,answers})).statusCode,409);
-  assert.equal((await post({action:'checkin',id,revision:2,answers})).statusCode,200);
-  assert.equal(record.feedback[id].note,'Private note');
-  assert.deepEqual(record.feedback[id].answers,answers);
+  assert.equal((await post({action:'checkin',id})).statusCode,400);
+  assert.deepEqual(record.feedback[id],{revision:2,note:'Private note'});
 });
 
 test('the latest ten runs keep their check-ins and citations extend past the displayed picks', () => {

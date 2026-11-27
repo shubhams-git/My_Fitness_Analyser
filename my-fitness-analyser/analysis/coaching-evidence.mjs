@@ -171,12 +171,8 @@ export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],g
  }
  if(decisionEvidence)addCoachingDecisionEvidence(content,{library,data,anchor,selected,classifications,detailRuns,strengthEntries,add});
  const hash=evidenceHash(content);
- const latest=decisionEvidence?selected.find(s=>classifications.get(s.id)==='run'):null;
- const check=latest&&library.feedback[latest.id];
  const coachingSettings=decisionEvidence?{
-  event:library.coachingPreferences?.event??null,hrSource:library.coachingPreferences?.hrSource??null,
-  checkin:latest&&(!check?.answers?.breathing||!check?.answers?.finish||!check?.answers?.discomfort)?
-    {id:latest.id,revision:check?.revision??0,answers:check?.answers??{},location:check?.location??null}:null
+  event:library.coachingPreferences?.event??null,hrSource:library.coachingPreferences?.hrSource??null
  }:null;
  return {content,mapping,hash,legacyHash:hash,coachingSettings};
 }
