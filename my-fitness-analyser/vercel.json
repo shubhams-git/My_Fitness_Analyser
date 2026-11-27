@@ -46,6 +46,7 @@
     { "source": "/real-map.css", "destination": "/prototypes/real-map.css" },
 
     { "source": "/coaching.js", "destination": "/prototypes/coaching.js" },
+    { "source": "/coaching-content.js", "destination": "/prototypes/coaching-content.js" },
     { "source": "/coaching.css", "destination": "/prototypes/coaching.css" },
     { "source": "/account", "destination": "/prototypes/shell.html" },
     { "source": "/account.html", "destination": "/prototypes/shell.html" },

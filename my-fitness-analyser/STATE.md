@@ -352,6 +352,15 @@ Next action: measure cold and return visits on the owner's physical iPhone.
 
 ## Verification and deployment
 
+
+The local Training analysis playground runs with `npm run openrouter:tester`.
+It uses the signed-in Training context, Garmin sync route, coaching payload
+builder, and evidence validator. Playground sends omit the website output token
+cap and use the selected free route with local key rotation. Preview, quota
+failover, token usage and rendered coaching were checked with synthetic data.
+Live Garmin sync and an authenticated OpenRouter completion remain to be tried
+in the playground.
+
 76 automated tests pass. PostgreSQL tests execute owner/storage isolation, source
 publication, stale-save rejection and cross-owner foreign keys using synthetic
 schemas. HTTP tests cover fail-closed hosting, refresh, wrong-owner Garmin,

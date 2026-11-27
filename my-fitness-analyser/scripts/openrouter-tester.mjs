@@ -1,19 +1,29 @@
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-try {
-  process.loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url)));
-} catch (error) {
-  if (error.code !== 'ENOENT') throw error;
+import { authorize, signIn, signOut } from '../cloud/auth.mjs';
+import { privateHandler } from '../cloud/handler.mjs';
+import { CloudError, CloudLibrary, cloudConfig } from '../cloud/supabase.mjs';
+import { TrainingIntelligence } from '../cloud/intelligence.mjs';
+import { coach, coachingPayload, RecordedAnalysis, trainingRoutes } from '../cloud/openrouter-analysis.mjs';
+import { discomfortVerdict } from '../analysis/coaching-contract.mjs';
+import { coachingContent } from '../prototypes/coaching-content.js';
+
+for (const file of ['.env', '.env.garmin-production']) {
+  try {
+    process.loadEnvFile(fileURLToPath(new URL('../' + file, import.meta.url)));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
 }
 
 const port = Number(process.argv[2] ?? 8787);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Use a port from 1 to 65535.');
 const origin = 'http://127.0.0.1:' + port;
-const base = 'https://openrouter.ai/api/v1';
-const endpoint = base + '/chat/completions';
+const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
+const localConfig = () => ({ ...cloudConfig(), origin, memberAccounts: true });
 const keys = new Map();
 for (let slot = 1; slot <= 10; slot++) {
   const id = slot === 1 ? 'OPENROUTER_API_KEY' : 'OPENROUTER_API_KEY_' + slot;
@@ -46,49 +56,67 @@ function parseJson(text) {
   }
 }
 
-async function complete(input) {
-  const { keyId, body } = input ?? {};
-  const payload = typeof body === 'string' ? parseJson(body) : null;
-  if (!payload || typeof payload.model !== 'string' || !payload.model.trim() ||
-      !Array.isArray(payload.messages) || !payload.messages.length) {
-    throw new RequestError('Include a model ID and at least one message.');
-  }
-  if (payload.stream) throw new RequestError('Set stream to false for this tester.');
+async function prepare(api, model) {
+  const route = trainingRoutes.find(route => route.model === model);
+  if (!route) throw new RequestError('Select a website coaching model.');
+  const engine = new TrainingIntelligence(api, new CloudLibrary(api), { wholeTraining: true, durable: true });
+  const context = () => engine.context();
+  const analysis = new RecordedAnalysis(api, 'training', context);
+  const [{ pack }, consent] = await Promise.all([context(), analysis.preference()]);
+  if (!pack.content.sessions.length) throw new RequestError('Sync Garmin and load a record with a run before testing coaching.');
+  const blocked = discomfortVerdict(pack) ? 'The website uses your recorded discomfort check-in for this brief.' :
+    consent.enabled !== true ? 'Enable Training sharing in the website AI settings before sending.' : null;
+  const { payload, view } = coachingPayload(pack, route, { uncapped: true });
+  const body = JSON.stringify(payload);
+  const fingerprint = createHash('sha256').update(JSON.stringify([api.config.owner, pack.hash, body, consent.revision])).digest('hex');
+  return { route, pack, analysis, consent, blocked, body, fingerprint, view };
+}
+
+async function complete(api, input) {
+  const { keyId, model, fingerprint } = input ?? {};
   const rotate = keyId === 'rotate';
   if (!pool.length || (!rotate && !keys.has(keyId))) throw new RequestError('Select a configured key.');
+  const prepared = await prepare(api, model);
+  if (prepared.fingerprint !== fingerprint) throw new RequestError('Your evidence or sharing settings changed. Reload the request preview.');
+  if (prepared.blocked) throw new RequestError(prepared.blocked);
+  const { pack, route, analysis, consent, view } = prepared;
+  const allowed = async () => {
+    const latest = await analysis.preference();
+    return latest.enabled === true && latest.revision === consent.revision;
+  };
   const attempts = [];
   const used = new Set();
+  const deadline = performance.now() + 255000;
+  let reportHtml = '';
   while (used.size < (rotate ? pool.length : 1)) {
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining < 1000) break;
     const id = rotate ? pool[nextSlot++ % pool.length] : keyId;
     if (used.has(id)) continue;
     used.add(id);
     const { secret, label } = keys.get(id);
-    const attempt = { key: label };
-    const started = performance.now();
-    attempts.push(attempt);
-    try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
-        body,
-        redirect: 'error',
-        signal: AbortSignal.timeout(45000)
+    const trace = { key: label };
+    attempts.push(trace);
+    const fetcher = async (url, options) => {
+      if (url !== endpoint) return fetch(url, options);
+      trace.body = options.body;
+      const response = await fetch(url, options);
+      // Capture the body once so the site validator and diagnostics see the same response.
+      const raw = await response.text();
+      trace.raw = raw.split(secret).join('[key redacted]');
+      return new Response(raw || null, { status: response.status, headers: response.headers });
+    };
+    const { attempt, report, keyLimited } = await coach(pack, secret, fetcher, allowed, route,
+      Math.min(remaining, 150000), { uncapped: true });
+    Object.assign(trace, attempt);
+    if (report && await allowed()) {
+      reportHtml = coachingContent({
+        report, evidence: view.content, mapping: {}, generatedAt: new Date().toISOString(), model: route.model
       });
-      attempt.status = response.status;
-      attempt.raw = (await response.text()).split(secret).join('[key redacted]');
-      let data;
-      try { data = JSON.parse(attempt.raw); } catch { /* Keep non-JSON responses visible. */ }
-      const error = data?.error;
-      attempt.retryable = [401, 402].includes(response.status) ||
-        (response.status === 429 && !error?.metadata?.provider_name && /daily|per.day/i.test(error?.message ?? ''));
-    } catch (error) {
-      attempt.error = error.name === 'TimeoutError' ? 'OpenRouter timed out.' : 'Could not read the OpenRouter response.';
-    } finally {
-      attempt.elapsedMs = Math.round(performance.now() - started);
     }
-    if (!attempt.retryable) break;
+    if (!keyLimited) break;
   }
-  return { body, endpoint, attempts };
+  return { attempts, reportHtml };
 }
 
 const nonce = randomBytes(18).toString('base64');
@@ -97,7 +125,7 @@ const page = `<!doctype html>
 <html lang="en" data-theme="field-notes">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenRouter tester</title>
+<title>Training analysis playground</title>
 <link rel="stylesheet" href="/tokens.css">
 <style nonce="${nonce}">
   * { box-sizing: border-box }
@@ -112,8 +140,18 @@ const page = `<!doctype html>
   header p { margin-top: 8px }
   main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding-bottom: 32px }
   section { background: var(--color-surface); border: 1px solid var(--color-divider); border-radius: var(--radius-panel); padding: clamp(16px, 2vw, 26px); min-width: 0 }
-  form, .fields { display: grid; gap: 12px }
-  .fields { grid-template-columns: minmax(0, 1fr) 145px }
+  form, #controls { display: grid; gap: 12px }
+  [hidden] { display: none !important }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap }
+  button.secondary { color: var(--color-text); background: var(--color-raised) }
+  .prompt { font: inherit; max-height: none }
+  #brief { display: grid; gap: 12px; margin: 18px 0 }
+  #brief h3 { font-size: 24px; margin-bottom: 6px }
+  #brief h4 { margin: 0 0 4px }
+  #brief svg { display: none }
+  .ai-next { background: var(--color-raised); padding: 12px; border-radius: 8px }
+  .ai-proof div { display: flex; gap: 12px; justify-content: space-between }
+  .ai-credit { color: var(--color-muted); font-size: 13px }
   label { display: grid; gap: 4px; font-size: 14px }
   input, select, textarea, button { min-width: 0; min-height: var(--target-min); border: 1px solid var(--color-border); border-radius: var(--radius-control); padding: 8px 12px; font: inherit; color: inherit; background: var(--color-canvas) }
   textarea, pre, code { font: 13px/1.55 Consolas, monospace }
@@ -123,87 +161,63 @@ const page = `<!doctype html>
   button:disabled { opacity: .6; cursor: default }
   #status { margin-block: 4px 16px }
   #usage { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px }
-  #usage div { padding: 8px 10px; background: var(--color-raised); border-radius: 8px }
+  #usage div { min-width: 0; overflow-wrap: anywhere; padding: 8px 10px; background: var(--color-raised); border-radius: 8px }
   strong { display: block; font-size: 24px }
   pre { margin: 6px 0 14px; padding: 12px; background: var(--color-canvas); border-radius: 8px; max-height: 440px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere }
   summary { cursor: pointer; overflow-wrap: anywhere; padding-block: 6px }
   .error { color: var(--color-danger) }
   @media (max-width: 790px) { main { grid-template-columns: 1fr } }
-  @media (max-width: 450px) { .fields { grid-template-columns: 1fr } }
 </style>
 <header>
-  <h1>OpenRouter tester</h1>
-  <p class="muted">Send a chat request with one key or test local key rotation.</p>
+  <h1>Training analysis playground</h1>
+  <p class="muted">Inspect the website’s coaching request using your synced training record.</p>
 </header>
 <main>
   <section aria-labelledby="request-title">
-    <form id="request">
-      <h2 id="request-title">Request</h2>
-      <code>POST ${endpoint}</code>
-      <label>API key<select id="key" required></select></label>
-      <small id="key-note">Keys are identified by environment variable and masked suffix.</small>
-      <div class="fields">
-        <label>Model ID<input id="model" list="models" spellcheck="false"><datalist id="models"></datalist></label>
-        <label>Max output tokens<input id="limit" type="number" min="1" step="1"></label>
-      </div>
-      <label>Request JSON<textarea id="body" spellcheck="false" wrap="off" required></textarea></label>
-      <small id="estimate"></small>
-      <button id="send" type="submit" disabled>Send request</button>
-      <small>Requests use your OpenRouter quota and may incur charges.</small>
+    <h2 id="request-title">Request</h2>
+    <form id="login">
+      <p class="muted">Sign in with your training website account.</p>
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Sign in</button>
     </form>
+    <p id="source" class="muted" role="status"></p>
+    <div id="controls" hidden>
+      <div class="actions">
+        <button id="sync" type="button" class="secondary">Sync Garmin</button>
+        <button id="preview" type="button" class="secondary">Load request preview</button>
+        <button id="logout" type="button" class="secondary">Sign out</button>
+      </div>
+      <label>API key<select id="key"></select></label>
+      <label>Website coaching model<select id="model"></select></label>
+      <div id="request-data" hidden>
+        <h3>Full system prompt</h3>
+        <pre id="prompt" class="prompt"></pre>
+        <details open><summary>Training evidence sent to the model</summary><pre id="evidence"></pre></details>
+        <details><summary>Full OpenRouter request</summary><code>POST ${endpoint}</code><pre id="payload"></pre></details>
+      </div>
+      <button id="send" type="button" disabled>Send coaching request</button>
+      <small>Sends the evidence above to OpenRouter using the selected free route. The playground leaves the output token limit unset.</small>
+    </div>
   </section>
   <section aria-labelledby="response-title">
     <h2 id="response-title">Response</h2>
-    <p id="status" class="muted" role="status">Send a request to see its result.</p>
+    <p id="status" class="muted" role="status">Send a coaching request to see the result.</p>
     <div id="result"></div>
   </section>
 </main>
 <script nonce="${nonce}">
 const byId = id => document.getElementById(id);
-const form = byId('request');
+const login = byId('login');
+const controls = byId('controls');
+const source = byId('source');
 const key = byId('key');
-const body = byId('body');
 const model = byId('model');
-const limit = byId('limit');
 const send = byId('send');
 const status = byId('status');
 const result = byId('result');
-
-function describePayload() {
-  try {
-    const payload = JSON.parse(body.value);
-    model.value = payload.model ?? '';
-    limit.value = payload.max_tokens ?? '';
-    const messages = payload.messages;
-    const textOnly = Array.isArray(messages) && messages.every(message => typeof message?.content === 'string');
-    byId('estimate').textContent = textOnly
-      ? 'Text-only input estimate: ~' + Math.ceil(messages.map(message => message.content).join('').length / 4) + ' tokens. Actual usage appears after sending.'
-      : 'Actual input token usage appears after sending.';
-  } catch {
-    byId('estimate').textContent = 'Enter valid request JSON.';
-  }
-}
-
-body.value = JSON.stringify({
-  model: 'openrouter/free',
-  messages: [{ role: 'user', content: 'Explain API key rotation in two short sentences.' }],
-  max_tokens: 256
-}, null, 2);
-describePayload();
-body.addEventListener('input', describePayload);
-for (const [field, name] of [[model, 'model'], [limit, 'max_tokens']]) {
-  field.addEventListener('change', () => {
-    try {
-      const payload = JSON.parse(body.value);
-      if (field === limit && field.value === '') delete payload[name];
-      else payload[name] = field === limit ? field.valueAsNumber : field.value.trim();
-      body.value = JSON.stringify(payload, null, 2);
-      describePayload();
-    } catch {
-      byId('estimate').textContent = 'Fix the request JSON before using the model and token controls.';
-    }
-  });
-}
+const requestData = byId('request-data');
+let fingerprint;
 
 function add(parent, tag, text, id) {
   const element = document.createElement(tag);
@@ -213,70 +227,167 @@ function add(parent, tag, text, id) {
   return element;
 }
 
-async function getJson(path, options) {
-  const response = await fetch(path, options);
+async function api(path, body) {
+  const response = await fetch('/api/' + path, body === undefined ? undefined : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-OpenRouter-Tester': '1' },
+    body: JSON.stringify(body)
+  });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
+  if (!response.ok) {
+    if (response.status === 401 && path !== 'login') setSignedIn(false);
+    throw new Error(data.error);
+  }
   return data;
 }
 
-getJson('/keys').then(keys => {
-  for (const { id, label } of keys) key.add(new Option(label, id));
-  if (keys.length) key.add(new Option('Rotate keys', 'rotate'));
-  else key.add(new Option('No keys configured', ''));
-  send.disabled = !keys.length;
-  if (!keys.length) byId('key-note').textContent = 'Set OPENROUTER_API_KEY in .env and restart the tester.';
-}).catch(error => { byId('key-note').textContent = error.message; });
-
-getJson('/models').then(models => {
-  byId('models').replaceChildren(...models.map(id => new Option(id)));
-}).catch(() => { model.placeholder = 'Enter an OpenRouter model ID'; });
-
-form.addEventListener('submit', async event => {
-  event.preventDefault();
+function clearPreview() {
+  fingerprint = undefined;
+  requestData.hidden = true;
+  for (const id of ['prompt', 'evidence', 'payload']) byId(id).textContent = '';
   send.disabled = true;
+}
+
+function setSignedIn(signedIn) {
+  login.hidden = signedIn;
+  controls.hidden = !signedIn;
+  if (!signedIn) {
+    clearPreview();
+    result.replaceChildren();
+    status.textContent = 'Sign in to load your coaching evidence.';
+  }
+}
+
+async function action(button, work) {
+  button.disabled = true;
+  controls.inert = true;
+  try {
+    await work();
+  } catch (error) {
+    source.textContent = error.message;
+  } finally {
+    controls.inert = false;
+    button.disabled = false;
+  }
+}
+
+login.addEventListener('submit', event => {
+  event.preventDefault();
+  action(event.submitter, async () => {
+    try {
+      await api('login', Object.fromEntries(new FormData(login)));
+      setSignedIn(true);
+      source.textContent = 'Load a preview from your saved record, or sync Garmin first.';
+    } finally {
+      login.reset();
+    }
+  });
+});
+
+byId('logout').onclick = event => action(event.currentTarget, async () => {
+  await api('logout', {});
+  setSignedIn(false);
+  source.textContent = 'Signed out.';
+});
+
+byId('sync').onclick = event => action(event.currentTarget, async () => {
+  clearPreview();
+  source.textContent = 'Syncing Garmin into your training record…';
+  await api('sync', {});
+  source.textContent = 'Garmin sync finished. Load a new request preview.';
+});
+
+byId('preview').onclick = event => action(event.currentTarget, async () => {
+  clearPreview();
+  source.textContent = 'Reading your training record…';
+  const selectedModel = model.value;
+  const preview = await api('preview', { model: selectedModel });
+  if (controls.hidden || model.value !== selectedModel) return;
+  const payload = JSON.parse(preview.body);
+  byId('prompt').textContent = payload.messages[0].content;
+  byId('evidence').textContent = JSON.stringify(JSON.parse(payload.messages[1].content), null, 2);
+  byId('payload').textContent = JSON.stringify(payload, null, 2);
+  requestData.hidden = false;
+  fingerprint = preview.fingerprint;
+  send.disabled = Boolean(preview.blocked) || !key.value;
+  source.textContent = preview.blocked ?? (key.value ? 'Request ready to send.' : 'Configure an OpenRouter key in .env and restart.');
+});
+
+model.onchange = () => {
+  clearPreview();
+  source.textContent = 'Load a preview for the selected model.';
+};
+
+function showResult(report) {
+  const last = report.attempts.at(-1);
+  if (!last) return;
+  let data;
+  try { data = JSON.parse(last.raw); } catch { /* A route can fail before sending. */ }
+  const route = [data?.model ?? last.model, data?.provider ?? last.provider, last.httpStatus && 'HTTP ' + last.httpStatus,
+    last.elapsedMs != null && last.elapsedMs + ' ms'].filter(Boolean).join(' · ');
+  status.className = last.error ? 'error' : 'muted';
+  status.textContent = route;
+  if (last.error) add(result, 'p', last.error).className = 'error';
+  const usage = add(result, 'div', '', 'usage');
+  for (const [label, value] of [
+    ['Input tokens', last.inputTokens], ['Output tokens', last.outputTokens], ['Total tokens', data?.usage?.total_tokens],
+    ['Reasoning tokens', last.reasoningTokens], ['Cost (USD)', data?.usage?.cost], ['Finish reason', data?.choices?.[0]?.finish_reason]
+  ]) {
+    const metric = add(usage, 'div', label);
+    add(metric, 'strong', value ?? '—');
+  }
+  if (report.reportHtml) {
+    const brief = add(result, 'div', '', 'brief');
+    brief.innerHTML = report.reportHtml;
+  } else if (typeof data?.choices?.[0]?.message?.content === 'string') {
+    const details = add(result, 'details', '');
+    add(details, 'summary', 'Unvalidated model output');
+    add(details, 'pre', pretty(data.choices[0].message.content));
+  }
+  add(result, 'h3', 'Request attempts');
+  for (const attempt of report.attempts) {
+    const details = add(result, 'details', '');
+    const summary = [attempt.key, attempt.httpStatus ? 'HTTP ' + attempt.httpStatus : 'No completion response',
+      attempt.elapsedMs != null && attempt.elapsedMs + ' ms'].filter(Boolean).join(' · ');
+    add(details, 'summary', summary);
+    if (attempt.error) add(details, 'p', attempt.error);
+    if (attempt.raw) add(details, 'pre', pretty(attempt.raw));
+    if (attempt.body) {
+      const sent = add(details, 'details', '');
+      add(sent, 'summary', 'Exact JSON sent');
+      add(sent, 'pre', attempt.body);
+    }
+  }
+}
+
+function pretty(raw) {
+  try { return JSON.stringify(JSON.parse(raw), null, 2); } catch { return raw; }
+}
+
+send.onclick = async () => {
+  send.disabled = true;
+  for (const id of ['sync', 'preview', 'model', 'key', 'logout']) byId(id).disabled = true;
   status.className = 'muted';
-  status.textContent = 'Waiting for OpenRouter…';
+  status.textContent = 'Waiting for the coaching response…';
   result.replaceChildren();
   try {
-    const report = await getJson('/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-OpenRouter-Tester': '1' },
-      body: JSON.stringify({ keyId: key.value, body: body.value })
-    });
-    const last = report.attempts.at(-1);
-    let data;
-    try { data = JSON.parse(last.raw); } catch { /* The raw body remains available. */ }
-    const failed = !last.status || last.status >= 400 || data?.error || data?.choices?.[0]?.error;
-    status.className = failed ? 'error' : 'muted';
-    status.textContent = last.error ?? ('HTTP ' + last.status + ' · ' + last.elapsedMs + ' ms · ' + (data?.model ?? 'No served model reported') + (data?.provider ? ' · ' + data.provider : ''));
-    const usage = add(result, 'div', '', 'usage');
-    for (const [label, field] of [['Input tokens', 'prompt_tokens'], ['Output tokens', 'completion_tokens'], ['Total tokens', 'total_tokens']]) {
-      const metric = add(usage, 'div', label);
-      add(metric, 'strong', data?.usage?.[field] ?? '—');
-    }
-    const output = data?.choices?.[0]?.message?.content ?? data?.error?.message ?? data?.choices?.[0]?.error?.message;
-    if (typeof output === 'string' && output) {
-      add(result, 'h3', 'Model output');
-      add(result, 'pre', output);
-    }
-    add(result, 'h3', 'Request attempts');
-    for (const attempt of report.attempts) {
-      const details = add(result, 'details', '');
-      details.open = attempt === last;
-      add(details, 'summary', attempt.key + ' · ' + (attempt.status ? 'HTTP ' + attempt.status : 'Connection error') + ' · ' + attempt.elapsedMs + ' ms');
-      add(details, 'pre', attempt.raw ?? attempt.error ?? 'Empty response body');
-    }
-    const sent = add(result, 'details', '');
-    add(sent, 'summary', 'Exact JSON sent');
-    add(sent, 'pre', report.body);
+    showResult(await api('send', { keyId: key.value, model: model.value, fingerprint }));
   } catch (error) {
     status.className = 'error';
     status.textContent = error.message;
+    clearPreview();
   } finally {
-    send.disabled = false;
+    for (const id of ['sync', 'preview', 'model', 'key', 'logout']) byId(id).disabled = false;
+    send.disabled = !fingerprint;
   }
-});
+};
+
+login.inert = true;
+api('options').then(({ keys, routes }) => {
+  for (const { id, label } of keys) key.add(new Option(label, id));
+  key.add(keys.length ? new Option('Rotate keys (local)', 'rotate') : new Option('No keys configured', ''));
+  for (const route of routes) model.add(new Option(route, route));
+}).then(() => api('session')).then(() => setSignedIn(true)).catch(error => { source.textContent = error.message; }).finally(() => { login.inert = false; });
 </script>
 </html>`;
 
@@ -296,23 +407,44 @@ createServer(async (request, response) => {
     if (request.method === 'GET') {
       if (request.url === '/') return reply(response, 200, page, 'text/html');
       if (request.url === '/tokens.css') return reply(response, 200, tokens, 'text/css');
-      if (request.url === '/keys') {
-        return reply(response, 200, pool.map(id => ({ id, label: keys.get(id).label })));
-      }
-      if (request.url === '/models') {
-        const catalog = await fetch(base + '/models', { signal: AbortSignal.timeout(8000), redirect: 'error' });
-        if (!catalog.ok) throw new Error('Model catalog unavailable');
-        return reply(response, 200, (await catalog.json()).data.map(model => model.id).sort());
+      if (request.url === '/api/options') return reply(response, 200, {
+        keys: pool.map(id => ({ id, label: keys.get(id).label })),
+        routes: trainingRoutes.map(route => route.model)
+      });
+      if (request.url === '/api/session') {
+        await authorize(request, response, localConfig());
+        return reply(response, 200, { signedIn: true });
       }
     }
-    if (request.method === 'POST' && request.url === '/send') {
+    if (request.method === 'POST' && request.url.startsWith('/api/')) {
       if (request.headers.origin !== origin || request.headers['x-openrouter-tester'] !== '1') {
         return reply(response, 403, { error: 'Send requests from the local tester page.' });
       }
-      return reply(response, 200, await complete(await readRequest(request)));
+      if (request.url === '/api/sync') {
+        return await privateHandler(request, response, 'sync', {
+          configReader: localConfig, env: { ...process.env, FITNESS_CLOUD_ENABLED: '1' }
+        });
+      }
+      const input = await readRequest(request);
+      const config = localConfig();
+      if (request.url === '/api/login') {
+        await signIn(request, response, config, input);
+        return reply(response, 200, { signedIn: true });
+      }
+      if (request.url === '/api/logout') {
+        await signOut(request, response, config);
+        return reply(response, 200, { signedIn: false });
+      }
+      const api = await authorize(request, response, config, { retryReads: true });
+      if (request.url === '/api/preview') {
+        const { body, blocked, fingerprint } = await prepare(api, input?.model);
+        return reply(response, 200, { body, blocked, fingerprint });
+      }
+      if (request.url === '/api/send') return reply(response, 200, await complete(api, input));
     }
     return reply(response, 404, { error: 'Page not found.' });
   } catch (error) {
+    if (error instanceof CloudError) return reply(response, error.status, { error: error.message });
     if (error instanceof RequestError) return reply(response, 400, { error: error.message });
     return reply(response, 502, { error: 'Could not complete the tester request.' });
   }

@@ -96,8 +96,8 @@ async function coachingHttpError(response) {
 
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 
-export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[0], timeout = attemptBudgetMs) {
-  const { model, provider, providerName, reasoning } = route;
+export function coachingPayload(pack, route = trainingRoutes[0], { uncapped = false } = {}) {
+  const { model, provider, reasoning } = route;
   const [, , compact] = coachingViews(pack);
   const { runCoverage, requestCoverage, recovery, ...content } = compact.content;
   const facts = content.facts.filter(fact => !/^recovery\.\w+\.d\d+\./.test(fact.id));
@@ -105,6 +105,20 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
   const { input, schema } = coachingGenerationSpec(view, { includeNote: false });
   const verdictSchema = { ...schema, required: ['verdict'], properties: { verdict: schema.properties.verdict } };
   const instruction = 'You are the runner’s coach. Return one verdict. Start with the decision that changes their next run. In two short sentences, cite one or two useful measurements and explain why they support that decision. Give one specific cue the runner can use mid-run. Use only the supplied facts. Bind every number to its exact {fact.id} placeholder with no added units. Set signalFactId to the primary supporting fact. Make the headline a short decision without faster, slower or quicker. Use a separate nonempty explanation and nextAction. Use an absolute paceDifference for the amount and the signed paceChange as the signal. Never describe a pace change as a fitness gain. From splits alone, describe the change and offer a repeatable pacing experiment. Do not infer why the pace changed, how hard the athlete was trying, or whether the opening effort was too high. Use actual check-ins for reported effort. Treat a single run as one observation and wearable recovery as imperfect context. Avoid readiness scores, diagnoses, or invented targets.';
+  const payload = { model, provider: { ...policy, only: [provider] }, ...(!uncapped ? { max_tokens: 8192 } : {}),
+    ...(reasoning ? { reasoning } : {}),
+    messages: [
+      { role: 'system', content: instruction },
+      { role: 'user', content: JSON.stringify(input) }
+    ],
+    response_format: { type: 'json_schema', json_schema: { name: 'training_coaching_brief', strict: true, schema: verdictSchema } }
+  };
+  return { view, payload };
+}
+
+export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[0], timeout = attemptBudgetMs, options) {
+  const { model, provider, providerName } = route;
+  const { view, payload } = coachingPayload(pack, route, options);
   const attempt = { model, inputTokens: null, outputTokens: null, elapsedMs: null, httpStatus: null };
   const failed = error => ({ attempt: { ...attempt, error } });
   const started = performance.now();
@@ -118,14 +132,7 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
       response = await fetcher(root + '/chat/completions', {
         method: 'POST', redirect: 'error', signal,
         headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
-        body: JSON.stringify({ model, provider: { ...policy, only: [provider] }, max_tokens: 8192,
-          ...(reasoning ? { reasoning } : {}),
-          messages: [
-            { role: 'system', content: instruction },
-            { role: 'user', content: JSON.stringify(input) }
-          ],
-          response_format: { type: 'json_schema', json_schema: { name: 'training_coaching_brief', strict: true, schema: verdictSchema } }
-        })
+        body: JSON.stringify(payload)
       });
       attempt.httpStatus = response.status;
       if (!response.ok) {
