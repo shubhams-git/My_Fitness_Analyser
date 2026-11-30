@@ -43,6 +43,7 @@ test('Training projection stays current on writes and excludes private detail an
     await db.exec(await migration('20261127160000_training_light_snapshot.sql'));
     await db.exec(await migration('20261128100000_focused_training_writes.sql'));
     await db.exec(await migration('20261130180000_focused_garmin_writes.sql'));
+    await db.exec(await migration('20261130183000_incremental_garmin_projection.sql'));
     const switchOwner=async id=>{
       await db.exec('set role authenticated');
       await db.query("select set_config('request.jwt.claim.sub',$1,false)",[id]);
@@ -99,6 +100,11 @@ test('Training projection stays current on writes and excludes private detail an
     assert.deepEqual(afterBatch.feedback,saved.state.feedback);
     assert.deepEqual(afterBatch.coachingPreferences,saved.state.coachingPreferences);
     assert.equal((await snapshot()).legacy.activities.new.recordCount,2);
+    const currentLight=(await snapshot()).legacy;
+    assert.equal(currentLight.activities[fit].recordCount,2);
+    assert.equal(currentLight.lastSync,'2026-11-30T00:00:00Z');
+    await db.query(batchSql,[8,{},['new'],{},[],{},{}]);
+    assert.deepEqual(Object.keys((await snapshot()).legacy.activities),[fit]);
     await switchOwner(other);
     await assert.rejects(db.query(saveSql,[fit,1,checkin]),e=>e.code==='PT404');
     assert.equal((await snapshot()).garminConfigured,false);

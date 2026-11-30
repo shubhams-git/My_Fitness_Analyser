@@ -70,9 +70,19 @@ An interrupted scan can restart with the newest page and retain saved
 progress. Account and Training report saved recordings, partial failures
 and a link to the latest changed session. Recovery runs after the activity
 save. Hosted steps use the existing owner lease and a revision-checked patch
-of changed records. Apply `20261130180000_focused_garmin_writes.sql` before
-deploying the application. The sync index omits route samples and the network
-write carries only changed records and storage references.
+of changed records. The sync index omits route samples and the network write
+carries only changed records and storage references. Supabase logged a
+statement timeout on an initial batch write. Training now projects only
+changed activities and the Garmin batch RPC has a 25-second database limit.
+Apply `20261130180000_focused_garmin_writes.sql` followed by
+`20261130183000_incremental_garmin_projection.sql` before deploying.
+
+Production verification imported one recording from Account. Its activity ID
+matched the original FIT hash, its detail opened, and Sessions displayed the
+29 November 9.13 km run. A repeat sync reported no new Garmin activities and
+Sessions retained one copy. The synthetic 5,800-sample regression also covers
+a failed original download and resumption. All 187 application tests passed
+with `node --test --test-concurrency=2 tests/*.test.mjs`.
 
 The Personal API supplies activity summaries, original FIT recordings and
 supported wellness data by pull. The open-source Taxuspt MCP implementation
