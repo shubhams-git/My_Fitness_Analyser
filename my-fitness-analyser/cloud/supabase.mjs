@@ -87,18 +87,52 @@ export class CloudLibrary extends LocalLibrary {
     if(!response.ok)throw new CloudError(503,'This setting could not be saved. Please retry.');
   }
   async import(bytes,...args){if(decodeActivity(bytes).date<'2026-07-01')throw new CloudError(400,'This app currently keeps activity history from July 2026 onwards.');return super.import(bytes,...args);}
-  async mutate(fn,initialSnapshot){
-    for(let attempt=0;attempt<4;attempt++){
-      const {revision,state}=attempt===0&&initialSnapshot?initialSnapshot:await this.snapshot();
-      const data=structuredClone(state),result=await fn(data);
-      for(const [hash,original]of Object.entries(data.originals)){
-        if(typeof original!=='string')continue;
-        const bytes=Buffer.from(original,'base64');if(createHash('sha256').update(bytes).digest('hex')!==hash)throw new CloudError(400,'An original file hash did not match.');
-        const key=`${this.owner}/originals/${hash}.fit`,path='/storage/v1/object/fitness-private/'+key;
-        const upload=await this.api.request(path,{method:'POST',body:bytes,headers:{'Content-Type':'application/octet-stream','x-upsert':'false'}});
-        if(!upload.ok){const existing=await this.api.request(path);if(!existing.ok||createHash('sha256').update(Buffer.from(await existing.arrayBuffer())).digest('hex')!==hash)throw new CloudError(503,'An original file could not be saved.');}
-        data.originals[hash]={key};
+  async storeOriginals(originals){
+    for(const [hash,original]of Object.entries(originals)){
+      if(typeof original!=='string')continue;
+      const bytes=Buffer.from(original,'base64');
+      if(createHash('sha256').update(bytes).digest('hex')!==hash)throw new CloudError(400,'An original file hash did not match.');
+      const key=`${this.owner}/originals/${hash}.fit`,path='/storage/v1/object/fitness-private/'+key;
+      const upload=await this.api.request(path,{method:'POST',body:bytes,headers:{'Content-Type':'application/octet-stream','x-upsert':'false'}})
+        .catch(()=>{throw new CloudError(503,'Private file storage did not respond while saving a FIT recording. Try syncing again.');});
+      if(!upload.ok){
+        const existing=await this.api.request(path);
+        if(!existing.ok||createHash('sha256').update(Buffer.from(await existing.arrayBuffer())).digest('hex')!==hash)
+          throw new CloudError(503,'An original file could not be saved.');
       }
+      originals[hash]={key};
+    }
+  }
+  async garminSnapshot(){
+    return await this.api.json('/rest/v1/rpc/garmin_sync_snapshot',{method:'POST',body:{}})
+      .catch(()=>{throw new CloudError(503,'The saved Garmin activity index could not be read. Try syncing again.');})
+      ??{revision:0,state:emptyLibrary()};
+  }
+  async mutateGarmin(fn,initialSnapshot){
+    const changes=(before,after)=>Object.fromEntries(Object.entries(after).filter(([key,value])=>before[key]!==value));
+    const removed=(before,after)=>Object.keys(before).filter(key=>!Object.hasOwn(after,key));
+    for(let attempt=0;attempt<4;attempt++){
+      const {revision,state}=attempt===0&&initialSnapshot?initialSnapshot:await this.garminSnapshot();
+      const data={...state,activities:{...state.activities},feedback:{...state.feedback},originals:{...state.originals}};
+      const result=await fn(data);
+      const originals=changes(state.originals,data.originals);
+      await this.storeOriginals(originals);
+      const response=await this.api.request('/rest/v1/rpc/commit_garmin_sync_batch',{method:'POST',body:{
+        expected_revision:revision,
+        changed_activities:changes(state.activities,data.activities),removed_activities:removed(state.activities,data.activities),
+        changed_feedback:changes(state.feedback,data.feedback),removed_feedback:removed(state.feedback,data.feedback),
+        new_originals:originals,sync_metadata:Object.fromEntries(['garminSync','garminRecovery','garminHeartProfile']
+          .filter(key=>data[key]!==state[key]).map(key=>[key,data[key]]))
+      }}).catch(()=>{throw new CloudError(503,'The database did not respond while saving Garmin activities. Try syncing again.');});
+      if(response.ok)return result;
+      if(response.status!==409)throw new CloudError(503,'The Garmin activities could not be saved. Try syncing again.');
+    }
+    throw new CloudError(409,'Another save is in progress. Please retry.');
+  }
+  async mutate(fn){
+    for(let attempt=0;attempt<4;attempt++){
+      const {revision,state}=await this.snapshot(),data=structuredClone(state),result=await fn(data);
+      await this.storeOriginals(data.originals);
       const response=await this.api.request('/rest/v1/rpc/commit_fitness_library',{method:'POST',body:{expected_revision:revision,new_state:data}});
       if(response.ok)return result;
       // Serialization conflict: re-read and reapply this operation, never overwrite.

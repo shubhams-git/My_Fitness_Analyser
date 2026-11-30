@@ -22,7 +22,7 @@ export async function syncGarminStep(library,key,{offset=0,hadFailures=false,rec
   client=new GarminClient(key),signal=AbortSignal.timeout(25000)}={}){
   const startedAt=new Date().toISOString();
   const result={startedAt,imported:0,updated:0,unchanged:0,skipped:0,failed:0,seen:0,complete:false,errors:[]};
-  const snapshot=await library.snapshot();
+  const snapshot=await library.garminSnapshot();
   const saved=new Map(Object.values(snapshot.state.activities).filter(a=>a.provider?.id).map(a=>[a.provider.id,a]));
   const pending=[],seen=new Set();
   const start=offset;
@@ -91,7 +91,7 @@ export async function syncGarminStep(library,key,{offset=0,hadFailures=false,rec
   }
   result.finishedAt=new Date().toISOString();
   if(pending.length||exhausted){
-    const savedResult=await library.mutate(data=>{
+    const savedResult=await library.mutateGarmin(data=>{
       const committed={...result,errors:[...result.errors]};
       for(const item of pending){
         try{
@@ -117,7 +117,7 @@ export async function syncGarminStep(library,key,{offset=0,hadFailures=false,rec
   if(exhausted&&recoveryAnchor&&(result.complete||result.seen>0)){
     try{
       const [feeds,heartProfile]=await Promise.all([fetchGarminRecovery(client,recoveryAnchor),fetchGarminHeartProfile(client)]);
-      await library.mutate(data=>{
+      await library.mutateGarmin(data=>{
         data.garminRecovery=mergeGarminRecovery(data.garminRecovery,feeds);
         if(heartProfile)data.garminHeartProfile={...heartProfile,observedOn:recoveryAnchor};
       });

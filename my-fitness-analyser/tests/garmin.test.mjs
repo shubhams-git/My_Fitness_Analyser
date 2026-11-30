@@ -68,7 +68,13 @@ test('hosted Garmin sync saves a long run and skips its FIT on retry after a par
   const uploads=new Map(),downloads=[];
   const library=new CloudLibrary({
     config:{owner:'synthetic-owner'},
-    json:async()=>{snapshots++;return [{revision,state:structuredClone(state)}];},
+    json:async path=>{
+      assert.equal(path,'/rest/v1/rpc/garmin_sync_snapshot');
+      snapshots++;
+      const index=structuredClone(state);
+      for(const activity of Object.values(index.activities))delete activity.records;
+      return {revision,state:index};
+    },
     request:async(path,{body,method}={})=>{
       if(path.includes('/storage/')){
         assert.equal(method,'POST');
@@ -77,7 +83,13 @@ test('hosted Garmin sync saves a long run and skips its FIT on retry after a par
         return new Response(null,{status:201});
       }
       assert.equal(body.expected_revision,revision);
-      state=structuredClone(body.new_state);
+      assert.equal(path,'/rest/v1/rpc/commit_garmin_sync_batch');
+      assert.deepEqual(body.removed_activities,[]);
+      assert.deepEqual(body.removed_feedback,[]);
+      Object.assign(state.activities,body.changed_activities);
+      Object.assign(state.feedback,body.changed_feedback);
+      Object.assign(state.originals,body.new_originals);
+      Object.assign(state,body.sync_metadata);
       commits++;revision++;
       return Response.json(revision);
     }

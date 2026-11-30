@@ -56,10 +56,12 @@ Official references:
 
 The official Personal API returned the reported 97-minute run. Its archive
 was 196,637 bytes and the original FIT was 480,341 bytes. The existing FIT
-decoder accepted all 5,800 samples. Account showed that a previous hosted
-attempt had encountered the sync lease. The old request could download and
-rewrite the whole history before reporting an outcome, and recent function
-logs did not establish the exact failure for the earlier taps.
+decoder accepted all 5,800 samples. Garmin JSON and FIT agreed on distance,
+timer time, elapsed time and average and maximum heart rate. A production
+reproduction hit Vercel's 300-second request limit. Account reported the
+existing sync lease when the next request arrived. The old request would
+perform 76 Garmin detail and file requests for the 38 supported recordings
+in this account, with a full library write for each saved item.
 
 Hosted sync now checks the newest list page first within the supported
 history window, skips matching saved summaries and saves up to four
@@ -67,8 +69,10 @@ original recordings in a batch. The next request continues the scan.
 An interrupted scan can restart with the newest page and retain saved
 progress. Account and Training report saved recordings, partial failures
 and a link to the latest changed session. Recovery runs after the activity
-save. Hosted steps still use the existing owner lease and library revision
-check. The compatibility library still writes one JSONB snapshot per batch.
+save. Hosted steps use the existing owner lease and a revision-checked patch
+of changed records. Apply `20261130180000_focused_garmin_writes.sql` before
+deploying the application. The sync index omits route samples and the network
+write carries only changed records and storage references.
 
 The Personal API supplies activity summaries, original FIT recordings and
 supported wellness data by pull. The open-source Taxuspt MCP implementation

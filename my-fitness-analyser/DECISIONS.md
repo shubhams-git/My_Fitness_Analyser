@@ -2,7 +2,7 @@
 
 D62 - Use official Garmin pull and commit new activities incrementally, 30 November 2026.
 Keep Garmin Personal API and original FIT as the ingestion sources. Hosted sync
-uses bounded requests and the existing private library with revision checks.
+uses bounded requests, a compact sync index and revision-checked database patches.
 Use owner-scoped structured data as the first choice for future chatbot queries.
 MCP is an optional interface to those queries. See [F04](features/F04-garmin-local-sync.md).
 

@@ -118,8 +118,11 @@ test('live-mode onboarding and sync only look up the authenticated member creden
     if(path.endsWith('claim_fitness_sync'))return 'lease';
     return [];
   }};
+  const libraryState={activities:{}};
   const dependencies={env:{VERCEL:'1',GARMIN_PERSONAL_API_KEY:'legacy',GARMIN_CREDENTIAL_ENCRYPTION_KEY:masterKey},
-    configReader:()=>config,auth:async()=>api,libraryFactory:()=>({mutate:async update=>update({})})};
+    configReader:()=>config,auth:async()=>api,libraryFactory:()=>({
+      garminSnapshot:async()=>({revision:0,state:libraryState}),mutateGarmin:async update=>update(libraryState)
+    })};
   const run=async(route,method='GET')=>{
     const out=response();
     await privateHandler({method,url:'/api/'+route,headers:{origin:config.origin}},out,route,dependencies);

@@ -7,7 +7,8 @@ The official Garmin API returned the 29 November long run and the FIT decoder
 accepted all 5,800 samples. Hosted sync now saves bounded batches of new or
 changed recordings first, continues through history from Account or Training,
 and reports partial results and links to saved sessions. The local alpha retains
-its existing history-refresh workflow. No database migration is required.
+its existing history-refresh workflow. Production uses
+`20261130180000_focused_garmin_writes.sql` for compact reads and changed-record writes.
 See [Garmin sync](features/F04-garmin-local-sync.md#hosted-sync-reliability-30-november-2026).
 
 ## Previous production increment
