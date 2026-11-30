@@ -9,6 +9,8 @@ import { Encoder,Profile } from '@garmin/fitsdk';
 import { LocalLibrary,applyGarmin,decodeActivity } from '../prototypes/library.mjs';
 import {fitCoachingAnalytics} from '../prototypes/garmin-coaching.mjs';
 import { fitFromZip,GarminClient,GarminSync } from '../prototypes/garmin.mjs';
+import {syncGarminStep} from '../cloud/garmin-sync.mjs';
+import {CloudLibrary,emptyLibrary} from '../cloud/supabase.mjs';
 
 function fit(distance=100){const e=new Encoder(),start=new Date('2026-01-01T00:00:00Z');e.onMesg(Profile.MesgNum.FILE_ID,{type:'activity',manufacturer:'development',product:1,timeCreated:start});e.onMesg(Profile.MesgNum.RECORD,{timestamp:start,distance:0});e.onMesg(Profile.MesgNum.RECORD,{timestamp:new Date(+start+60000),distance});e.onMesg(Profile.MesgNum.SESSION,{startTime:start,timestamp:new Date(+start+60000),sport:'running',totalDistance:distance,totalTimerTime:60,totalElapsedTime:60});return Buffer.from(e.close());}
 function zip(bytes,name='activity.fit'){const data=deflateRawSync(bytes),n=Buffer.from(name),local=Buffer.alloc(30),central=Buffer.alloc(46),end=Buffer.alloc(22);local.writeUInt32LE(0x04034b50);local.writeUInt16LE(8,8);local.writeUInt32LE(data.length,18);local.writeUInt32LE(bytes.length,22);local.writeUInt16LE(n.length,26);central.writeUInt32LE(0x02014b50);central.writeUInt16LE(8,10);central.writeUInt32LE(data.length,20);central.writeUInt32LE(bytes.length,24);central.writeUInt16LE(n.length,28);end.writeUInt32LE(0x06054b50);end.writeUInt16LE(1,10);end.writeUInt32LE(central.length+n.length,12);end.writeUInt32LE(local.length+n.length+data.length,16);return Buffer.concat([local,n,data,central,n,end]);}
@@ -48,4 +50,83 @@ test('Garmin sync preserves list zone times, detail effort, and documented runni
   assert.equal((await sync.run()).unchanged,1);
   assert.deepEqual(fitCoachingAnalytics({workoutRpe:20,workoutFeel:75}),{garminRpe:2,garminFeel:75});
   assert.deepEqual(fitCoachingAnalytics({}),{});
+});
+
+test('hosted Garmin sync saves a long run and skips its FIT on retry after a partial batch',async()=>{
+  const start=new Date('2026-11-29T00:00:00Z');
+  const longRun=new Encoder();
+  longRun.onMesg(Profile.MesgNum.FILE_ID,{type:'activity',manufacturer:'development',product:1,timeCreated:start});
+  for(let t=0;t<5800;t++){
+    longRun.onMesg(Profile.MesgNum.RECORD,{timestamp:new Date(+start+t*1000),distance:t*2.5,heartRate:140});
+  }
+  longRun.onMesg(Profile.MesgNum.SESSION,{startTime:start,timestamp:new Date(+start+5800000),sport:'running',
+    totalDistance:14500,totalTimerTime:5800,totalElapsedTime:5800,avgHeartRate:140});
+  const longBytes=Buffer.from(longRun.close()),longId='126';
+  const activities=Array.from({length:6},(_,i)=>({activityId:126-i,activityName:'Run '+i,
+    startTimeLocal:'2026-11-29T11:00:00',activityType:{typeKey:'running'}}));
+  let state=emptyLibrary(),revision=0,commits=0,snapshots=0,fail=true;
+  const uploads=new Map(),downloads=[];
+  const library=new CloudLibrary({
+    config:{owner:'synthetic-owner'},
+    json:async()=>{snapshots++;return [{revision,state:structuredClone(state)}];},
+    request:async(path,{body,method}={})=>{
+      if(path.includes('/storage/')){
+        assert.equal(method,'POST');
+        assert.ok(!uploads.has(path));
+        uploads.set(path,Buffer.from(body));
+        return new Response(null,{status:201});
+      }
+      assert.equal(body.expected_revision,revision);
+      state=structuredClone(body.new_state);
+      commits++;revision++;
+      return Response.json(revision);
+    }
+  });
+  const client={
+    json:async path=>{
+      if(path.includes('search/activities')){
+        const params=new URL(path,'https://garmin.invalid').searchParams;
+        assert.equal(params.get('startDate'),'2026-06-30');
+        return activities.slice(Number(params.get('start')));
+      }
+      const id=path.split('/').at(-1);
+      const item=activities.find(row=>String(row.activityId)===id);
+      return {...detail,activityId:item.activityId,activityName:item.activityName,summaryDTO:id===longId?{
+        startTimeGMT:'2026-11-29T00:00:00',startTimeLocal:item.startTimeLocal,
+        elapsedDuration:5800,duration:5800,distance:14500,averageHR:140
+      }:{}};
+    },
+    request:async path=>{
+      const id=path.split('/').at(-1);
+      downloads.push(id);
+      if(id==='125'&&fail)throw Object.assign(new Error('Missing original'),{status:404});
+      return zip(id===longId?longBytes:fit(Number(id)));
+    }
+  };
+  const first=await syncGarminStep(library,'test',{client});
+  assert.equal(first.nextOffset,4);
+  assert.equal(first.imported,3);
+  assert.equal(first.failed,1);
+  assert.match(first.errors[0].message,/original recording is still unavailable/);
+  assert.equal(state.activities[first.activityId].records.length,5800);
+  assert.equal(state.activities[first.activityId].elapsed,5800);
+  assert.equal(state.activities[first.activityId].fitSummary.hr,140);
+  assert.equal(commits,1);
+  assert.equal(snapshots,1);
+  assert.ok([...uploads.values()].some(bytes=>bytes.equals(longBytes)));
+
+  const continued=await syncGarminStep(library,'test',{client,offset:first.nextOffset,hadFailures:true});
+  assert.equal(continued.imported,2);
+  assert.equal(continued.complete,false);
+  assert.equal(state.garminSync.lastSuccessAt,null);
+
+  fail=false;
+  const retry=await syncGarminStep(library,'test',{client});
+  assert.equal(retry.complete,true);
+  assert.equal(retry.imported,1);
+  assert.equal(retry.unchanged,5);
+  assert.equal(downloads.filter(id=>id===longId).length,1);
+  assert.equal(Object.keys(state.activities).length,6);
+  assert.equal(uploads.size,6);
+  assert.ok(state.garminSync.lastSuccessAt);
 });

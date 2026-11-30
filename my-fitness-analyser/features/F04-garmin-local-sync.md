@@ -51,3 +51,44 @@ Official references:
 - https://developer.garmin.com/gc-developer-program/personal/personal-faq/
 - https://developer.garmin.com/gc-developer-program/personal/swagger-docs/
 - https://github.com/garmin/connect-personal-api-python
+
+## Hosted sync reliability, 30 November 2026
+
+The official Personal API returned the reported 97-minute run. Its archive
+was 196,637 bytes and the original FIT was 480,341 bytes. The existing FIT
+decoder accepted all 5,800 samples. Account showed that a previous hosted
+attempt had encountered the sync lease. The old request could download and
+rewrite the whole history before reporting an outcome, and recent function
+logs did not establish the exact failure for the earlier taps.
+
+Hosted sync now checks the newest list page first within the supported
+history window, skips matching saved summaries and saves up to four
+original recordings in a batch. The next request continues the scan.
+An interrupted scan can restart with the newest page and retain saved
+progress. Account and Training report saved recordings, partial failures
+and a link to the latest changed session. Recovery runs after the activity
+save. Hosted steps still use the existing owner lease and library revision
+check. The compatibility library still writes one JSONB snapshot per batch.
+
+The Personal API supplies activity summaries, original FIT recordings and
+supported wellness data by pull. The open-source Taxuspt MCP implementation
+uses `python-garminconnect` and Garmin's private endpoints. The independently
+maintained danchupin MCP server uses the official Personal API and inherits
+its data and access limits. MCP can expose tools to a chatbot. This app can
+serve those tools over its own owner-scoped record, including check-ins and
+goals alongside Garmin data.
+
+Keep FIT originals in private Supabase Storage. Use Postgres for structured
+activities, splits and computed metrics, and preserve source provenance.
+For a future chatbot, query exact figures with read-only owner-scoped tools.
+Postgres full-text search and pgvector can support retrieval over selected
+text such as approved notes and coaching reports. A recording's GPS and
+sensor samples belong in source files and deterministic calculations.
+Moving recording details out of the shared compatibility snapshot is the
+next scaling change when library size makes per-batch writes expensive.
+
+- [Garmin Personal API overview](https://developer.garmin.com/gc-developer-program/overview/)
+- [Taxuspt Garmin MCP](https://github.com/Taxuspt/garmin_mcp)
+- [Independent MCP over the official Personal API](https://github.com/danchupin/garmin-mcp)
+- [Supabase usage quotas](https://supabase.com/docs/guides/platform/billing-on-supabase)
+- [Supabase hybrid search](https://supabase.com/docs/guides/ai/hybrid-search)

@@ -50,6 +50,7 @@ export function invalidateFor(url){
   if(['ai-consent','ai-review','weight-ai','weight-ai-consent','mass-preview'].includes(route)||pathname==='/api/mass/preview')return;
   if(route==='screenshots'){invalidate(['account']);return;}
   if(route==='garmin-connection'){invalidate(['account','training','activity','journal']);return;}
+  if(pathname==='/api/garmin/sync'){invalidate(['training','activity','journal']);return;}
   if(route==='weigh-in'){invalidate(['journal']);return;}
   if(route==='strength-entry'||pathname==='/api/mass/commit'){invalidate(['journal','training']);return;}
   if(route==='goals'){invalidate(['training','journal']);return;}
@@ -133,11 +134,43 @@ export async function privateJson(url,options){
   let result;
   try{result=await response.json();}catch{throw new Error('The connection could not complete. Try again.');}
   if(!response.ok){
-    const error=new Error(result.error||'The request could not finish.');
+    const error=new Error(result.error||result.errors?.[0]?.message||'The request could not finish.');
     error.status=response.status;
     throw error;
   }
   return result;
+}
+
+export async function syncGarmin({signal,onProgress}={}){
+  const total={imported:0,updated:0,unchanged:0,skipped:0,failed:0,errors:[]};
+  let offset=0;
+  do{
+    const query=offset?`?cursor=${offset}&partial=${total.failed?1:0}`:'';
+    let result;
+    try{
+      result=await privateJson('/api/garmin/sync'+query,{method:'POST',signal});
+    }catch(error){
+      if(signal?.aborted||!offset)throw error;
+      total.errors.push({message:error.message});
+      return {...total,complete:false};
+    }
+    for(const key of ['imported','updated','unchanged','skipped','failed'])total[key]+=result[key]??0;
+    total.errors.push(...(result.errors??[]));
+    total.activityId??=result.activityId;
+    total.complete=result.complete;
+    if(!Number.isInteger(result.nextOffset)||result.nextOffset<=offset)return total;
+    offset=result.nextOffset;
+    onProgress?.(total);
+  }while(!signal?.aborted);
+  signal.throwIfAborted();
+}
+
+export function garminSyncMessage(result){
+  const saved=result.imported+result.updated;
+  const summary=saved?`${result.imported} added · ${result.updated} updated`:'No new Garmin activities';
+  if(result.complete)return summary+'.';
+  const error=result.errors[0]?.message||'Sync did not finish. Tap Sync Garmin to retry.';
+  return saved?summary+'. '+error:error;
 }
 
 export async function logout(){

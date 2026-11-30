@@ -4,7 +4,7 @@ import { randomUUID,createHash } from 'node:crypto';
 import { CloudLibrary,CloudError,cloudConfig } from './supabase.mjs';
 import { acceptInvitation,authOptions,authorize,finishAuth,register,requireOrigin,signIn,signOut,startOAuth } from './auth.mjs';
 import { GarminCredentials } from './garmin-credentials.mjs';
-import { GarminSync } from '../prototypes/garmin.mjs';
+import { syncGarminStep } from './garmin-sync.mjs';
 import { trainingDataset } from '../prototypes/training-data.mjs';
 import { activityKind, recordedRunIntent } from '../prototypes/activity-kind.js';
 import { CloudJournal,journalProjection,localDay } from './journal.mjs';
@@ -188,16 +188,20 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     if(route==='import'&&request.method==='POST'){send(200,await library.import(await readBody(request)));return;}
     if(route==='restore'&&request.method==='POST'){send(200,await library.restore(JSON.parse((await readBody(request)).toString())));return;}
     if(route==='sync'&&request.method==='POST'){
+      const params=new URL(request.url,'http://localhost').searchParams;
+      const offset=Number(params.get('cursor')??0);
+      if(!Number.isSafeInteger(offset)||offset<0||offset>=1000)throw new CloudError(400,'Start a new Garmin sync.');
       const key=credentials?await credentials.read():null;
       if(!key)throw new CloudError(409,'Connect Garmin in Account before syncing your account.');
       const claim=await api.json('/rest/v1/rpc/claim_fitness_sync',{method:'POST',body:{}});if(!claim)throw new CloudError(409,'A Garmin sync is already running.');
+      let result;
       try{
         const profiles=await api.json(`/rest/v1/fitness_profiles?owner_id=eq.${api.config.owner}&select=timezone`);
-        const result=await new GarminSync(library,{keyReader:async()=>key,cutoff:'2026-07-01',
-          recoveryAnchor:localDay(profiles[0]?.timezone||'Australia/Sydney')}).run();
-        send(result.complete?200:502,result.complete?result:{...result,error:result.errors[0]?.message||'Garmin sync was interrupted. Retry to continue.'});
+        result=await syncGarminStep(library,key,{offset,hadFailures:params.get('partial')==='1',
+          recoveryAnchor:localDay(profiles[0]?.timezone||'Australia/Sydney')});
       }
-      finally{await api.json('/rest/v1/rpc/release_fitness_sync',{method:'POST',body:{claim_id:claim}}).catch(()=>{});}return;
+      finally{await api.json('/rest/v1/rpc/release_fitness_sync',{method:'POST',body:{claim_id:claim}}).catch(()=>{});}
+      send(200,result);return;
     }
     if(route==='export'&&request.method==='GET'){
       const data=await library.exportBackup(),key=`${api.config.owner}/exports/${randomUUID()}.json`;

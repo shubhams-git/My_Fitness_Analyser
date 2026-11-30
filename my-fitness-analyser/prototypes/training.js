@@ -1,5 +1,5 @@
 import {goalMarkup} from './goals-view.js';
-import { privateJson,refreshView } from './session.js';
+import { refreshView,syncGarmin,garminSyncMessage } from './session.js';
 import { recordedTime } from './training-format.js';
 import { activityLabels } from './activity-kind.js';
 
@@ -17,6 +17,19 @@ const view=route.view;
 const params=new URLSearchParams(location.search);
 let data=initial,windowChoice=route.window,type=['run','other'].includes(params.get('type'))?params.get('type'):'all',shown=Math.max(12,Math.min(Number(params.get('shown'))||12,data.sessions.length||12)),busy=false;
 const $=selector=>root.querySelector(selector);
+let syncing=false,syncMessage='',syncedActivity;
+function showSyncStatus(){
+ const status=$('#sync-status'),button=$('#sync');
+ if(!status||!button)return;
+ button.disabled=syncing;
+ status.textContent=syncMessage;
+ if(syncedActivity){
+  const link=document.createElement('a');
+  link.href=activityUrl({id:syncedActivity});
+  link.textContent='Open latest synced session ↗';
+  status.append(' ',link);
+ }
+}
 function detail(s){
  if(view!=='sessions')return activityUrl(s);
  const returnTo=new URLSearchParams({view:'sessions',window:windowChoice});
@@ -88,19 +101,31 @@ function bind(){
   render();
   root.querySelectorAll('.td-session')[firstNew]?.focus();
  });
- $('#sync')?.addEventListener('click',async event=>{
-  const button=event.currentTarget;
-  button.disabled=true;
-  $('#sync-status').textContent='Syncing your recordings…';
+ showSyncStatus();
+ $('#sync')?.addEventListener('click',async ()=>{
+  syncing=true;
+  syncedActivity=null;
+  syncMessage='Checking Garmin for new recordings…';
+  showSyncStatus();
   try{
-   const result=await privateJson('/api/garmin/sync',{method:'POST'});
+   const result=await syncGarmin({signal,onProgress:progress=>{
+    const saved=progress.imported+progress.updated;
+    syncMessage=saved?`${saved} saved. Checking the rest of your history…`:'Checking your Garmin history…';
+    showSyncStatus();
+   }});
    if(signal.aborted)return;
-   await load(windowChoice,{force:true});
-   if(!signal.aborted)$('#sync-status').textContent=`${result.imported||0} added · ${result.updated||0} updated`;
+   syncMessage=garminSyncMessage(result);
+   syncedActivity=result.activityId;
+   if(result.imported||result.updated||result.complete){
+    await load(windowChoice,{force:true}).catch(()=>{
+     syncMessage+=' Refresh Training to update this view.';
+    });
+   }
   }catch(error){
-   if(signal.aborted)return;
-   button.disabled=false;
-   $('#sync-status').textContent=error.message;
+   syncMessage=error.message;
+  }finally{
+   syncing=false;
+   if(!signal.aborted)showSyncStatus();
   }
  });
 }

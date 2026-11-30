@@ -1,6 +1,6 @@
 import {mountGoals} from './goals-view.js';
 import {mountZoneSettings} from './zone-settings.js';
-import { privateJson,refreshView } from './session.js';
+import { privateJson,refreshView,syncGarmin,garminSyncMessage } from './session.js';
 import { mountCoaching } from './coaching.js';
 import { heartRateSources } from './coaching-content.js';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -240,7 +240,26 @@ garminForm.addEventListener('submit',async event=>{
  }catch(error){status.textContent=error.message;}
  finally{button.disabled=replaceKey.disabled=false;}
 });
-$('#sync-garmin').addEventListener('click',async event=>{const button=event.currentTarget,status=$('#garmin-key-status');button.disabled=true;status.textContent='Syncing your Garmin recordings…';try{const r=await privateJson('/api/garmin/sync',{method:'POST'});status.textContent=`${r.imported} added · ${r.updated} updated · ${r.unchanged} unchanged. Open Training to explore.`;}catch(e){status.textContent=e.message;}finally{button.disabled=false;}});
+$('#sync-garmin').addEventListener('click',async event=>{
+ const button=event.currentTarget,status=$('#garmin-key-status');
+ button.disabled=true;
+ status.textContent='Checking Garmin for new recordings…';
+ try{
+  const result=await syncGarmin({signal,onProgress:progress=>{
+   const saved=progress.imported+progress.updated;
+   status.textContent=saved?`${saved} saved. Checking the rest of your history…`:'Checking your Garmin history…';
+  }});
+  status.textContent=garminSyncMessage(result);
+  if(result.activityId){
+   const link=document.createElement('a');
+   link.href='/app.html?activity='+encodeURIComponent(result.activityId);
+   link.textContent='Open latest synced session ↗';
+   status.append(' ',link);
+  }
+ }catch(error){
+  if(!signal.aborted)status.textContent=error.message;
+ }finally{button.disabled=false;}
+});
 $('#fit-file').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;const out=$('#fit-status');event.target.value='';if(file.size>3.5*1024*1024){out.textContent='Choose a FIT file no larger than 3.5 MB.';return;}event.target.disabled=true;out.textContent='Saving your recording…';try{const r=await privateJson('/api/import',{method:'POST',body:file});out.innerHTML=`${r.duplicate?'Already in your record.':'Recording saved.'} <a href="/app.html?activity=${encodeURIComponent(r.activity.id)}">Open session ↗</a>`;}catch(e){out.textContent=e.message;}finally{event.target.disabled=false;}});
 $('#screenshots').addEventListener('change',event=>{$('#file-selection').textContent=event.target.files.length+' screenshots selected';});
 $('#screenshot-form').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget,files=[...$('#screenshots').files],button=form.querySelector('button'),out=$('#screenshot-status'),provider=$('#provider').value,fileSelection=$('#file-selection');if(!files.length||files.length>20||files.some(f=>f.size>3.5*1024*1024)){out.textContent='Choose up to 20 JPG or PNG files, each smaller than 3.5 MB.';return;}button.disabled=true;const batch=crypto.randomUUID();let done=0;try{for(const file of files){out.textContent=`Saving screenshot ${done+1} of ${files.length}…`;await privateJson('/api/private?route=screenshots',{method:'POST',headers:{'x-source-provider':provider,'x-import-batch':batch,'x-original-name':encodeURIComponent(file.name)},body:file});done++;}out.textContent=`${done} screenshots saved privately for review. They will appear as runs after their dates and figures are checked.`;form.reset();fileSelection.textContent='JPG or PNG · up to 20 images · 3.5 MB each';const profile=await refreshView('/api/private?route=profile','account',{force:true});if(!signal.aborted)showProfile(profile);}catch(e){out.textContent=`${done} saved. ${e.message} You can retry; identical images will not duplicate.`;}finally{button.disabled=false;}});

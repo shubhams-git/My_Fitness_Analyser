@@ -53,6 +53,26 @@ export function validateFeedback(draft) {
   return {...(Object.hasOwn(draft,'intent')?{intent:draft.intent??null}:{}),answers:{effort:String(a.effort),breathing:a.breathing,discomfort:a.discomfort,finish:a.finish},location:a.discomfort==='none'?null:draft.location,note:String(draft.note||'').slice(0,500),context:(Array.isArray(draft.context)?draft.context:[]).filter(x=>['Heat','Poor sleep','Busy day','New shoes'].includes(x)),complete:true,pending:false,savedAt:new Date().toISOString()};
 }
 
+export function mergeGarminActivity(data,incoming,bytes){
+  const alias=Object.values(data.activities).find(a=>a.provider?.id===incoming.provider.id);
+  const same=Object.values(data.activities).find(a=>a.sourceHash===incoming.sourceHash);
+  const existing=alias||same;
+  if(alias&&same&&alias.id!==same.id){
+    const content=d=>JSON.stringify([d.answers,d.location,d.note,d.context,d.intent]);
+    if(data.feedback[alias.id]&&data.feedback[same.id]&&content(data.feedback[alias.id])!==content(data.feedback[same.id]))
+      throw new Error('Two check-ins need review before these source records can be merged.');
+    data.feedback[alias.id]??=data.feedback[same.id];
+    delete data.feedback[same.id];
+    delete data.activities[same.id];
+  }
+  const id=existing?.id??incoming.id;
+  const outcome=!existing?'imported':existing.sourceHash===incoming.sourceHash&&existing.provider&&
+    providerSignature(existing.provider.detail)===providerSignature(incoming.provider.detail)?'unchanged':'updated';
+  data.activities[id]={...incoming,id};
+  data.originals[incoming.sourceHash]??=bytes.toString('base64');
+  return {id,outcome};
+}
+
 export class LocalLibrary {
   constructor(directory){this.directory=directory;this.file=directory?new URL('library.json',directory):null;this.queue=Promise.resolve();}
   async read(){try{const value=JSON.parse(await readFile(this.file,'utf8'));if(value.schemaVersion!==1||!value.activities||!value.feedback)throw new Error('Unsupported library');for(const [id,a]of Object.entries(value.activities)){const canonical='fit-'+a.sourceHash;if(a.parserVersion==='fit-local-v1'&&!id.startsWith('fit-')){value.activities[canonical]={...a,id:canonical};delete value.activities[id];if(value.feedback[id]){value.feedback[canonical]??=value.feedback[id];delete value.feedback[id];}}}for(const a of Object.values(value.activities))if(a.provider)a.observation={...observation(a),version:ANALYSIS_VERSION};return value;}catch(e){if(e.code==='ENOENT')return {schemaVersion:1,activities:{},feedback:{},originals:{}};throw e;}}
@@ -60,13 +80,10 @@ export class LocalLibrary {
   async import(bytes,seeds=[]){const activity=decodeActivity(bytes);return this.mutate(data=>{const existing=Object.values(data.activities).find(a=>a.sourceHash===activity.sourceHash);if(existing)return {activity:existing,duplicate:true};data.activities[activity.id]=activity;data.originals[activity.sourceHash]=bytes.toString('base64');return {activity,duplicate:false};});}
   async save(id,draft,knownIds){if(!knownIds.includes(id))throw new Error('Activity was not found.');const value=validateFeedback(draft);return this.mutate(data=>{if(!Object.hasOwn(data.activities,id))throw new Error('Activity changed while saving. Refresh the library and retry.');data.feedback[id]=value;return value;});}
   async importMass(incoming,expectedDigest){return this.mutate(data=>{if(expectedDigest!==massDigest(data.mass))throw new Error('Your journal changed. Review this file again before importing.');const merged=mergeMass(data.mass,incoming);data.mass=merged.state;return {counts:merged.counts,duplicate:merged.duplicate};});}
-  async importGarmin(bytes,id,detail){const incoming=applyGarmin(decodeActivity(bytes),id,detail);return this.mutate(data=>{
-    const alias=Object.values(data.activities).find(a=>a.provider?.id===String(id));const same=Object.values(data.activities).find(a=>a.sourceHash===incoming.sourceHash);const existing=alias||same;
-    if(alias&&same&&alias.id!==same.id){const content=d=>JSON.stringify([d.answers,d.location,d.note,d.context,d.intent]);if(data.feedback[alias.id]&&data.feedback[same.id]&&content(data.feedback[alias.id])!==content(data.feedback[same.id]))throw new Error('Two check-ins need review before these source records can be merged.');data.feedback[alias.id]??=data.feedback[same.id];delete data.feedback[same.id];delete data.activities[same.id];}
-    if(existing)incoming.id=existing.id;
-    const outcome=!existing?'imported':existing.sourceHash===incoming.sourceHash&&existing.provider&&providerSignature(existing.provider.detail)===providerSignature(detail)?'unchanged':'updated';
-    data.activities[incoming.id]=incoming;data.originals[incoming.sourceHash]=bytes.toString('base64');return outcome;
-  });}
+  async importGarmin(bytes,id,detail){
+    const incoming=applyGarmin(decodeActivity(bytes),id,detail);
+    return this.mutate(data=>mergeGarminActivity(data,incoming,bytes).outcome);
+  }
   async restore(backup,seedIds=[]){
     if(backup?.schemaVersion!==1||!backup.activities||!backup.originals||!backup.feedback)throw new Error('Choose a fitness-library.json export.');
     const activities={},originals={},feedback={};

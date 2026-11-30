@@ -87,9 +87,10 @@ export class CloudLibrary extends LocalLibrary {
     if(!response.ok)throw new CloudError(503,'This setting could not be saved. Please retry.');
   }
   async import(bytes,...args){if(decodeActivity(bytes).date<'2026-07-01')throw new CloudError(400,'This app currently keeps activity history from July 2026 onwards.');return super.import(bytes,...args);}
-  async mutate(fn){
+  async mutate(fn,initialSnapshot){
     for(let attempt=0;attempt<4;attempt++){
-      const {revision,state}=await this.snapshot(),data=structuredClone(state),result=await fn(data);
+      const {revision,state}=attempt===0&&initialSnapshot?initialSnapshot:await this.snapshot();
+      const data=structuredClone(state),result=await fn(data);
       for(const [hash,original]of Object.entries(data.originals)){
         if(typeof original!=='string')continue;
         const bytes=Buffer.from(original,'base64');if(createHash('sha256').update(bytes).digest('hex')!==hash)throw new CloudError(400,'An original file hash did not match.');

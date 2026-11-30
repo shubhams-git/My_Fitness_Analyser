@@ -1,5 +1,11 @@
 # Decision register
 
+D62 - Use official Garmin pull and commit new activities incrementally, 30 November 2026.
+Keep Garmin Personal API and original FIT as the ingestion sources. Hosted sync
+uses bounded requests and the existing private library with revision checks.
+Use owner-scoped structured data as the first choice for future chatbot queries.
+MCP is an optional interface to those queries. See [F04](features/F04-garmin-local-sync.md).
+
 D61 - Keep Coaching input editing with its source, 28 November 2026.
 Event details live next to Goals, sensor settings next to Running Zones, and
 optional run intent lives in each session check-in. Coaching links to those

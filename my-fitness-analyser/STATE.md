@@ -1,7 +1,18 @@
 # Current state
 
-Updated: 28 November 2026 (Australia/Sydney)
-Production increment: Training read recovery and evidence-led coaching
+Updated: 30 November 2026 (Australia/Sydney)
+Active increment: Hosted Garmin sync reliability
+
+The official Garmin API returned the 29 November long run and the FIT decoder
+accepted all 5,800 samples. Hosted sync now saves bounded batches of new or
+changed recordings first, continues through history from Account or Training,
+and reports partial results and links to saved sessions. The local alpha retains
+its existing history-refresh workflow. No database migration is required.
+See [Garmin sync](features/F04-garmin-local-sync.md#hosted-sync-reliability-30-november-2026).
+
+## Previous production increment
+
+Training read recovery and evidence-led coaching
 
 Training asks OpenRouter for a coaching decision from a bounded evidence
 view and validates it before display. The last successful brief stays
@@ -36,7 +47,7 @@ feedback revisions and updates the Training projection without rebuilding routes
 Phone-sized Chromium verified the edit links, draft recovery on failed save,
 and the refreshed Coaching inputs using synthetic records.
 
-Next action: measure cold and return visits on the owner's physical iPhone.
+Next action: verify the reported run opens from the production Sessions list.
 
 ## Implemented
 

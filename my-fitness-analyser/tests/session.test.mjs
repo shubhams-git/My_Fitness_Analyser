@@ -63,3 +63,21 @@ test('sign-out cancels pending reads and clears member data before another accou
     assert.equal(data.viewer.id,id);
   }
 });
+
+test('Garmin sync follows hosted batches and keeps the result of a partial save',async t=>{
+  const paths=[],progress=[];
+  t.mock.method(globalThis,'fetch',async(path,options)=>{
+    paths.push(path);
+    assert.equal(options.method,'POST');
+    if(paths.length===1)return Response.json({imported:1,failed:1,nextOffset:4,activityId:'saved-run',
+      errors:[{message:'Garmin original still unavailable.'}]});
+    return Response.json({imported:2,complete:false});
+  });
+  const {syncGarmin,garminSyncMessage}=await import('../prototypes/session.js?garmin-test');
+  const result=await syncGarmin({onProgress:batch=>progress.push(batch.imported)});
+  assert.deepEqual(paths,['/api/garmin/sync','/api/garmin/sync?cursor=4&partial=1']);
+  assert.deepEqual(progress,[1]);
+  assert.equal(result.imported,3);
+  assert.equal(result.activityId,'saved-run');
+  assert.equal(garminSyncMessage(result),'3 added · 0 updated. Garmin original still unavailable.');
+});
