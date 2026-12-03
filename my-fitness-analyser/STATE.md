@@ -3,19 +3,22 @@
 Updated: 30 November 2026 (Australia/Sydney)
 Production increment: Hosted Garmin sync reliability
 
-## 3 December 2026 · Training Ergo candidate
+## 3 December 2026 · Training Ergo in production
 
-The local release candidate checks free-credit eligibility, team availability,
+Training checks free-credit eligibility, team availability,
 dynamic pricing and account-wide reservations before preferring Ergo on Bedrock.
 The existing OpenRouter path handles failed checks and failed generation. Mocked
 Training refreshes cover eligibility loss, depleted credits, price increases,
 revoked API access, overlapping reservations, rate limits, timeouts, invalid
 output and delayed receipts. One synthetic Gateway request used US$0.000311 of
 free credits, leaving US$4.999511. The receipt arrived after the first lookup
-window. Hosted migration and activation are pending.
+window. Production release `0ae0f87` serves the Ergo sharing control. Supabase
+records the migration and enforces authenticated reservation access. The signed-in
+production settings rendered the new sharing notice and **Allow Ergo sharing**.
+Deployment verification used no additional inference credits.
 
-Next action for this candidate is the hosted rollout using the verified free-credit
-configuration. See [Training Ergo rollout](features/F05-training-intelligence.md#hosted-training-refresh-with-ergo).
+Next action is for members who want Ergo to approve sharing in Training's AI
+settings. See [Training Ergo rollout](features/F05-training-intelligence.md#hosted-training-refresh-with-ergo).
 
 The official Garmin API returned the 29 November long run and the FIT decoder
 accepted all 5,800 samples. Hosted sync now saves bounded batches of new or
