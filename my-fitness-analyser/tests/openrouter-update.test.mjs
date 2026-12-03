@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { privateHandler } from '../cloud/handler.mjs';
 import { localDay } from '../cloud/journal.mjs';
 import { syntheticCoachingFixture } from '../scripts/synthetic-coaching.mjs';
+import { ergoModel } from '../cloud/vercel-coaching.mjs';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intelligence.sql',
@@ -13,7 +14,8 @@ const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intel
   '20261113210000_training_default_gemini.sql', '20261114120000_remove_weight_insight_caps.sql',
   '20261118120000_analysis_model_fallbacks.sql', '20261119120000_training_recovery_consent.sql',
   '20261127120000_openrouter_analysis.sql', '20261127130000_openrouter_rotate_each_call.sql',
-  '20261127140000_openrouter_coaching_brief.sql', '20261127150000_openrouter_coaching_retry.sql'];
+  '20261127140000_openrouter_coaching_brief.sql', '20261127150000_openrouter_coaching_retry.sql',
+  '20261203090000_training_ergo_credits.sql'];
 
 test('Update Analysis rotates directly through configured keys on every explicit refresh', async () => {
   const keys = Array.from({ length: 10 }, (_, i) => 'fixture-key-' + (i + 1));
@@ -26,6 +28,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     set_ai_preference: ['allow_analysis', 'disclosure'],
     next_openrouter_coaching_slot: ['target_key', 'consent_version', 'lease_id'],
     read_openrouter_coaching: ['target_key', 'consent_version'],
+    reserve_training_ergo_credits: ['target_key', 'consent_version', 'lease_id', 'available_usd', 'maximum_usd'],
     claim_openrouter_analysis: ['analysis_kind', 'target_key', 'consent_version'],
     finish_openrouter_analysis: ['analysis_kind', 'target_key', 'consent_version', 'lease_id', 'selection']
   };
@@ -46,8 +49,55 @@ test('Update Analysis rotates directly through configured keys on every explicit
       return [];
     }
   };
-  let retryCount=0;
+  let retryCount=0, ergoPosts=0, ergoReads=0, receiptReads=0, unspentSlots=0;
+  const decision = {
+    headline: 'Repeat a familiar loop',
+    explanation: 'Your recent run covers {s01.distanceM}. Use that distance for a repeatable comparison.',
+    nextAction: 'Repeat a familiar loop and note how your opening effort compares.',
+    cue: 'If you cannot speak a full sentence at halfway, ease off.',
+    signalFactId: 's01.distanceM', evidenceFactIds: ['s01.distanceM','s01.daysAgo'], findings: []
+  };
   const analysisFetcher = async (url, options) => {
+    if (url.startsWith('https://vercel.com/')) {
+      assert.equal(options.headers, undefined);
+      return new Response(`<h2 id="providers">Providers</h2><table><thead><tr><th>Provider</th></tr></thead></table>
+        <table><tbody><tr><td><a href="/ai-gateway/models/providers/bedrock">Bedrock</a></td>
+        <td><span aria-label="Free Credit: ${scenario === 'removed' ? 'No' : 'Yes'}"></span></td></tr>
+        <tr><td><a href="/ai-gateway/models/providers/morph">Morph</a></td><td aria-label="Free Credit: Yes"></td></tr></tbody></table>`);
+    }
+    if (url.startsWith('https://ai-gateway.vercel.sh/')) {
+      assert.equal(options.headers.authorization, 'Bearer inert-gateway-key');
+      if (url.endsWith('/models?include_availability')) {
+        ergoReads++;
+        if (scenario === 'revoked') return new Response(null, { status: 401 });
+        return Response.json({ request_context_availability: { http: { status: 'available' } },
+          evaluation_context: { credential_mode: 'runtime_default', request_constraints: 'default_only' },
+          data: [{ id: ergoModel, model_eligibility: { status: scenario === 'uncertain' ? 'unknown' : 'eligible', evaluated_runtime: 'http' } }] });
+      }
+      if (url.endsWith('/credits')) return Response.json({ balance: scenario === 'exhausted' ? '0' : '5', token_pass: null });
+      if (url.endsWith('/endpoints')) return Response.json({ data: { id: ergoModel, endpoints: [{
+        provider_name: 'bedrock', status: 0, context_length: 1048576, max_completion_tokens: 131072,
+        pricing: { prompt: '0.000001', completion: '0.000003',
+          ...(scenario === 'price' ? { completion_tiers: [{ min: 100000, cost: '1' }] } : {}) },
+        supported_parameters: ['reasoning', 'structured_outputs', 'max_tokens']
+      }] } });
+      if (url.includes('/generation?')) {
+        if (++receiptReads === 1) return new Response(null, { status: 404 });
+        return Response.json({ data: { id: 'gen_mock123', model: ergoModel, provider_name: 'bedrock',
+          is_byok: false, tokens_prompt: 116, tokens_completion: 5, native_tokens_reasoning: 60, total_cost: 0.000311 } });
+      }
+      assert.ok(url.endsWith('/chat/completions'));
+      ergoPosts++;
+      if (scenario === 'vercel-rate-limit') return new Response(null, { status: 429 });
+      if (scenario === 'vercel-timeout') throw new DOMException('Timed out', 'TimeoutError');
+      const payload = JSON.parse(options.body);
+      assert.deepEqual(payload.providerOptions, { gateway: { only: ['bedrock'] } });
+      assert.equal(payload.response_format.json_schema.strict, true);
+      assert.equal(payload.max_tokens, 16384);
+      assert.doesNotMatch(options.body, /garminRecovery|coordinates|2026-\d\d-\d\d/);
+      return Response.json({ id: 'gen_mock123', model: ergoModel, choices: [{ finish_reason: 'stop',
+        message: { content: JSON.stringify(scenario === 'vercel-invalid' ? {} : decision) } }] });
+    }
     assert.ok(!url.endsWith('/key'), 'configured keys are sent directly without account metadata checks');
     if (url.endsWith('/endpoints')) return Response.json({ data: { endpoints: [
       ...['nvidia', 'particle-ai/us', 'baidu'].map(tag => ({
@@ -58,7 +108,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     const request = JSON.parse(options.body);
     const retry = request.messages.length === 4;
     if(retry)retryCount++;
-    assert.equal(options.headers.authorization, 'Bearer ' + keys[(slot - retryCount) % keys.length]);
+    assert.equal(options.headers.authorization, 'Bearer ' + keys[(slot - retryCount + unspentSlots) % keys.length]);
     if (retry) {
       assert.deepEqual(request.messages.at(-2),{role:'assistant',content:'{}'});
       assert.match(request.messages.at(-1).content,/failed validation/);
@@ -76,15 +126,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     if (scenario === 'fallback' && primary)
       return Response.json({ error: { metadata: { provider_name: 'Nvidia' } } }, { status: 429 });
     return Response.json({ provider: primary ? 'Nvidia' : 'Particle AI', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
-      finish_reason: 'stop', message: { content: JSON.stringify({
-        headline: 'Repeat a familiar loop',
-        explanation: 'Your recent run covers {s01.distanceM}. Use that distance for a repeatable comparison.',
-        nextAction: 'Repeat a familiar loop and note how your opening effort compares.',
-        cue: 'If you cannot speak a full sentence at halfway, ease off.',
-        signalFactId: 's01.distanceM',
-        evidenceFactIds: ['s01.distanceM','s01.daysAgo'],
-        findings: []
-      }) }
+      finish_reason: 'stop', message: { content: JSON.stringify(decision) }
     }] });
   };
   const route = async (name, { method = 'GET', body, enrich = false } = {}) => {
@@ -153,6 +195,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       target_key: body.evidenceHash, consent_version: 1, lease_id: otherClaim.lease
     } });
     assert.equal(stolenLease, null);
+    unspentSlots++;
     await db.query("select set_ai_preference(false,'openrouter-training-v2')");
     const weight = await route('weight-ai', { method: 'POST' });
     assert.equal(weight.report.focus, 'coverage');
@@ -193,6 +236,47 @@ test('Update Analysis rotates directly through configured keys on every explicit
     } finally {
       Object.assign(globalThis, originals);
     }
+    scenario = '';
+    env.AI_GATEWAY_API_KEY = 'inert-gateway-key';
+    env.FITNESS_VERCEL_FREE_GATEWAY_VERIFIED = '1';
+    await db.query("select set_ai_preference(true,'openrouter-training-v2')");
+    await route('ai-review', { method: 'POST', enrich: true, body });
+    assert.equal(ergoReads, 0, 'OpenRouter-only consent does not send evidence to Vercel');
+    await route('ai-consent', { method: 'POST', body: { enabled: true, disclosureVersion: 'training-vercel-openrouter-v1' } });
+    for (const [condition, reason] of [['removed', /free-credit eligibility/], ['exhausted', /cannot cover/],
+      ['price', /current prices/], ['revoked', /401/], ['uncertain', /team/]]) {
+      scenario = condition;
+      const refresh = await route('ai-review', { method: 'POST', enrich: true, body });
+      assert.match(refresh.attempts[0].error, reason);
+      assert.equal(refresh.model, 'nvidia/nemotron-3.5-super-vl:free');
+      assert.equal(ergoPosts, 0);
+    }
+    const beforeErgo = requests;
+    scenario = '';
+    const ergo = await route('ai-review', { method: 'POST', enrich: true, body });
+    unspentSlots++;
+    assert.equal(ergo.model, ergoModel);
+    assert.equal(ergo.attempt.creditCostUsd, 0.000311);
+    assert.equal(ergo.attempt.reasoningTokens, 60);
+    assert.equal(ergo.attempt.outputTokens, 65);
+    assert.deepEqual((await route('ai-review')).review.report, ergo.report);
+    assert.equal(requests, beforeErgo);
+    // A different member's new lease sees the existing account-wide hold.
+    await db.exec(`select set_config('request.jwt.claim.sub','${other}',false)`);
+    await db.query("select set_ai_preference(true,'training-vercel-openrouter-v1')");
+    const lease = (await db.query("select claim_openrouter_analysis('training',$1,2) as claim", [body.evidenceHash])).rows[0].claim.lease;
+    unspentSlots++;
+    const reserved = (await db.query('select reserve_training_ergo_credits($1,2,$2,0.05,0.05) as reserved', [body.evidenceHash, lease])).rows[0].reserved;
+    assert.equal(reserved, false);
+    await asOwner();
+    // Ergo's successful claim advances the shared sequence without calling OpenRouter.
+    for (const [condition, reason] of [['vercel-rate-limit', /429/], ['vercel-timeout', /timed out/], ['vercel-invalid', /invalid coaching brief/]]) {
+      scenario = condition;
+      const refresh = await route('ai-review', { method: 'POST', enrich: true, body });
+      assert.match(refresh.attempts[0].error, reason);
+      assert.equal(refresh.model, 'nvidia/nemotron-3.5-super-vl:free');
+    }
+    assert.equal(ergoPosts, 4);
   } finally {
     await db.close();
   }

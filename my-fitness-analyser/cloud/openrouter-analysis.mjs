@@ -1,8 +1,9 @@
 import { decisionPrompt, decisionReport, coachingResponseSchema, normalizeDecisionDraft, providerEvidence, recordedDecision, salvageDecisionFindings, validateDecision } from '../analysis/coaching-decision.mjs';
 import { createHash } from 'node:crypto';
 import { assembleEnrichment, enrichmentRequest, ENRICHMENT_INSTRUCTIONS, ENRICHMENT_VERSION, recordedEnrichment } from '../analysis/report-enrichment.mjs';
-import { OPENROUTER_DISCLOSURE } from '../prototypes/analysis-consent.js';
+import { ERGO_TRAINING_DISCLOSURE, OPENROUTER_DISCLOSURE } from '../prototypes/analysis-consent.js';
 import { CloudError } from './supabase.mjs';
+import { requestErgo } from './vercel-coaching.mjs';
 
 const root = 'https://openrouter.ai/api/v1';
 const model = 'baidu/ernie-5.5-flash-preview:free';
@@ -191,25 +192,33 @@ export class RecordedAnalysis {
       env[index === 0 ? 'OPENROUTER_API_KEY' : 'OPENROUTER_API_KEY_' + (index + 1)]?.trim()).filter(Boolean))];
     this.fetcher = fetcher;
     this.disclosure = OPENROUTER_DISCLOSURE[kind];
+    if (kind === 'training' && env.FITNESS_VERCEL_FREE_GATEWAY_VERIFIED === '1')
+      this.ergoKey = env.AI_GATEWAY_API_KEY?.trim();
   }
   async preference() {
     const table = this.kind === 'training' ? 'ai_preferences' : 'weight_ai_preferences';
     const [pref] = await this.api.json(`/rest/v1/${table}?owner_id=eq.${this.api.config.owner}&select=enabled,disclosure_version,revision`);
-    return { enabled: pref?.disclosure_version === this.disclosure ? pref.enabled : pref?.enabled === false ? false : null,
-      revision: Number(pref?.revision ?? 0), disclosureVersion: this.disclosure };
+    const ergoSharing = this.kind === 'training' && pref?.disclosure_version === ERGO_TRAINING_DISCLOSURE;
+    return { enabled: ergoSharing || pref?.disclosure_version === this.disclosure ? pref.enabled : pref?.enabled === false ? false : null,
+      revision: Number(pref?.revision ?? 0), disclosureVersion: this.ergoKey ? ERGO_TRAINING_DISCLOSURE : this.disclosure,
+      ...(this.kind === 'training' ? { ergoSharing: Boolean(ergoSharing && pref.enabled) } : {}) };
   }
   async setPreference({ enabled, disclosureVersion } = {}) {
     if (typeof enabled !== 'boolean') throw new CloudError(400, 'Choose whether to allow AI sharing.');
-    if (enabled && disclosureVersion !== this.disclosure) throw new CloudError(409, 'Reload and review the current OpenRouter sharing notice.');
+    const disclosure = this.ergoKey ? ERGO_TRAINING_DISCLOSURE : this.disclosure;
+    if (enabled && disclosureVersion !== disclosure) throw new CloudError(409,
+      this.ergoKey ? 'Reload and review the current AI sharing notice.' : 'Reload and review the current OpenRouter sharing notice.');
     const rpc = this.kind === 'training' ? 'set_ai_preference' : 'set_weight_ai_preference';
-    return this.api.json('/rest/v1/rpc/' + rpc, { method: 'POST', body: { allow_analysis: enabled, disclosure: this.disclosure } });
+    const saved = await this.api.json('/rest/v1/rpc/' + rpc, { method: 'POST', body: { allow_analysis: enabled, disclosure } });
+    return this.kind === 'training' ? { ...saved, ergoSharing: enabled && disclosure === ERGO_TRAINING_DISCLOSURE } : saved;
   }
   fingerprint(hash) {
     return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v8' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
   }
   async status({ settings = false, summary = false } = {}) {
     const consent = await this.preference().catch(() => ({ enabled: null, revision: 0, disclosureVersion: this.disclosure }));
-    const base = { consent, configured: this.keys.length > 0, job: null };
+    const base = { consent, configured: this.keys.length > 0, job: null,
+      ...(this.kind === 'training' && this.ergoKey ? { ergoConfigured: true } : {}) };
     if (settings || summary) return { ...base, review: null };
     const { pack } = await this.context();
     const task = this.kind === 'training' ? null : enrichmentRequest(this.kind, pack);
@@ -264,7 +273,21 @@ export class RecordedAnalysis {
         const deadline = performance.now() + trainingBudgetMs;
         let slot = claim.slot;
         let result;
-        routes: for (const route of trainingRoutes) {
+        if (this.ergoKey && consent.ergoSharing) {
+          const { payload, facts } = coachingPayload(pack);
+          const { attempt, content } = await requestErgo({ key: this.ergoKey, billingVerified: true, fetcher: this.fetcher,
+            allowed, messages: payload.messages, responseFormat: payload.response_format,
+            reserve: (available, maximum) => rpc('reserve_training_ergo_credits', { target_key: args.target_key,
+              consent_version: args.consent_version, lease_id: claim.lease, available_usd: available, maximum_usd: maximum }) });
+          attempts.push(attempt);
+          if (content !== undefined) {
+            try {
+              const decision = validateDecision(normalizeDecisionDraft(JSON.parse(content), facts), facts, pack.content.coachingDecision);
+              result = { attempt, decision, report: decisionReport(decision, pack.hash, facts) };
+            } catch { attempt.error = 'Vercel Ergo returned an invalid coaching brief.'; }
+          }
+        }
+        routes: for (const route of result?.report ? [] : trainingRoutes) {
           while (excluded.size < this.keys.length) {
             const remaining = Math.floor(deadline - performance.now());
             if (remaining < 1000 || !await allowed()) break routes;

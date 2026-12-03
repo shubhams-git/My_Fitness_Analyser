@@ -1,16 +1,18 @@
 import { coachingContent, coachingContext, esc } from './coaching-content.js';
 import { privateJson } from './session.js';
-import { OPENROUTER_DISCLOSURE } from './analysis-consent.js';
+import { ERGO_TRAINING_DISCLOSURE } from './analysis-consent.js';
 export { coachingContent, formatFact } from './coaching-content.js';
 
 const trackCalls = ['Lacing up the run log…', 'Checking the splits against your recent runs…',
  'Following the effort through the finish…', 'Looking for the cue that matters next…'];
 const tokenCount = value => Number.isSafeInteger(value) ? value.toLocaleString('en-AU') : 'Unavailable';
+const creditCost = value => Number.isFinite(value) ? `US$${value.toFixed(9)}` : 'Unavailable';
 
 function attemptDetails(attempt, attempts){
  if(!attempt?.model)return '';
  const rows=[
   ['Model',attempt.model],
+  ...(attempt.gateway?[['Gateway',attempt.gateway],['Gateway credits used',creditCost(attempt.creditCostUsd)]]:[]),
   ...(attempt.provider?[['Provider',attempt.provider]]:[]),
   ['Provider time',Number.isFinite(attempt.elapsedMs)?(attempt.elapsedMs/1000).toFixed(1)+' s':'Unavailable'],
   ['Input tokens',tokenCount(attempt.inputTokens)],
@@ -21,7 +23,8 @@ function attemptDetails(attempt, attempts){
  return `<details class="ai-evidence ai-request"><summary>API request details</summary><dl class="ai-proof">
   ${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
   ${attempts?.length>1?`<ol class="ai-attempts">${attempts.map(entry=>
-    `<li>${esc(entry.model)} · ${esc(entry.error || 'Valid brief')}</li>`).join('')}</ol>`:''}</details>`;
+    `<li>${esc(entry.model)} · ${esc(entry.error || 'Valid brief')}${entry.gateway && entry.httpStatus ?
+      ` · ${esc(tokenCount(entry.inputTokens))} input · ${esc(tokenCount(entry.outputTokens))} output · ${esc(creditCost(entry.creditCostUsd))}` : ''}</li>`).join('')}</ol>`:''}</details>`;
 }
 
 export async function mountCoaching(root,{settings=false,signal}={}){
@@ -34,11 +37,13 @@ export async function mountCoaching(root,{settings=false,signal}={}){
  function render(){
   if(!state||signal?.aborted||!root.isConnected)return;
   const {review,consent}=state,enabled=consent?.enabled===true;
-  root.innerHTML=`<div class="ai-header"><${heading}>${title}</${heading}><span class="ai-status">${settings?(enabled?'Sharing on':'Sharing off'):review?.model?'OpenRouter coach':'Run record'}</span></div>
-  ${settings?`<details class="ai-sharing" open><summary>What is shared with OpenRouter?</summary>
-    <p>Training coaching shares summaries of recent runs and splits, structured check-ins and run intent, training volume, workout summaries, active goals and zones, and available recovery measurements with OpenRouter and the model providers used for the brief. Names, GPS routes and notes stay private.</p>
+  const ergo=state.ergoConfigured||consent?.disclosureVersion===ERGO_TRAINING_DISCLOSURE;
+  root.innerHTML=`<div class="ai-header"><${heading}>${title}</${heading}><span class="ai-status">${settings?(enabled?'Sharing on':'Sharing off'):review?.model?(review.attempt?.gateway?'Ergo coach':'OpenRouter coach'):'Run record'}</span></div>
+  ${settings?`<details class="ai-sharing" open><summary>What is shared for Training analysis?</summary>
+    <p>Training coaching shares summaries of recent runs and splits, structured check-ins and run intent, training volume, workout summaries, active goals and zones, and available recovery measurements with ${ergo?'Vercel AI Gateway and Amazon Bedrock, or OpenRouter and its model providers when Ergo is unavailable':'OpenRouter and the model providers used for the brief'}. Names, GPS routes and notes stay private.</p>
     <p>Turning sharing off stops future requests. Your coaching brief is still available.</p></details>
-    <button class="secondary-button" data-ai="sharing" type="button">${enabled?'Turn AI sharing off':'Allow OpenRouter sharing'}</button>`:coachingContent(review)+coachingContext(review,state.coachingSettings)+`<div class="ai-actions"><p class="ai-feedback-hint">Log how each run felt for more useful analysis.</p><button class="primary-button" data-ai="generate" type="button">${busy?'Updating analysis…':'Update analysis'}</button><a class="text-button" href="/account#ai-settings">AI settings</a></div>`}
+    <button class="secondary-button" data-ai="sharing" type="button">${enabled?'Turn AI sharing off':ergo?'Allow Training AI sharing':'Allow OpenRouter sharing'}</button>
+    ${enabled&&ergo&&!consent.ergoSharing?'<button class="secondary-button" data-ai="allow-ergo" type="button">Allow Ergo sharing</button>':''}`:coachingContent(review)+coachingContext(review,state.coachingSettings)+`<div class="ai-actions"><p class="ai-feedback-hint">Log how each run felt for more useful analysis.</p><button class="primary-button" data-ai="generate" type="button">${busy?'Updating analysis…':'Update analysis'}</button><a class="text-button" href="/account#ai-settings">AI settings</a></div>`}
   <p class="ai-message" role="status">${esc(message)}</p>
   ${busy&&!settings?`<div class="ai-brewing"><div class="ai-track" role="progressbar" aria-label="Preparing coaching analysis"></div>
    <p data-ai-lap>${trackCalls[lap]}</p><span class="ai-elapsed" data-ai-elapsed aria-hidden="true">0 s</span></div>`:''}
@@ -63,9 +68,9 @@ export async function mountCoaching(root,{settings=false,signal}={}){
    if(elapsed)elapsed.textContent=seconds+' s';
   },1000);
   try{
-   if(action==='sharing'){
+   if(action==='sharing'||action==='allow-ergo'){
     const consent=await privateJson('/api/private?route=ai-consent',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({enabled:state.consent.enabled!==true,disclosureVersion:OPENROUTER_DISCLOSURE.training})});
+      body:JSON.stringify({enabled:action==='allow-ergo'||state.consent.enabled!==true,disclosureVersion:state.consent.disclosureVersion})});
     if(active(token)){state={...state,consent};message='Sharing preference saved.';try{localStorage.setItem('mfa-ai-preference-changed',String(Date.now()));}catch{}}
    }else{
     const next=await privateJson(url,{method:'POST'});

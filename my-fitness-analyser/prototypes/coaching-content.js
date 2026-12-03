@@ -67,7 +67,7 @@ export function coachingContent(review){
   </details>`:''}
   ${charts.map(comparison).join('')}
   ${enrichment?`<div class="ai-knowledge"><h4>Additional context</h4><p>${prose(enrichment.explanation)}</p><p>${prose(enrichment.nextCheck)}</p>${proof(enrichment.factIds,'Additional context')}<p>${esc(enrichment.worthKnowing)}</p></div>`:''}
-  <p class="ai-fine ai-credit">Updated ${esc(new Date(review.generatedAt).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}))} · ${review.model?'OpenRouter coaching':'Run record'}</p>`;
+  <p class="ai-fine ai-credit">Updated ${esc(new Date(review.generatedAt).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}))} · ${review.model?(review.attempt?.gateway?'Ergo coaching':'OpenRouter coaching'):'Run record'}</p>`;
 }
 
 const eventDate = new Intl.DateTimeFormat('en-AU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});

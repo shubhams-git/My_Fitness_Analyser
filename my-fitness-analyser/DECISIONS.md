@@ -1,5 +1,14 @@
 # Decision register
 
+## 3 December 2026 · Training Ergo admission
+
+Training prefers Ergo on the Bedrock route once the member accepts the updated
+sharing notice. The refresh checks the live provider badge, authenticated account
+admission, balance and current rates, and reserves credits through the existing
+Training lease. The route is gated by the operator's verified free-credit billing
+configuration. Guard failures continue to OpenRouter. See the
+[Training feature record](features/F05-training-intelligence.md#hosted-training-refresh-with-ergo).
+
 D62 - Use official Garmin pull and commit new activities incrementally, 30 November 2026.
 Keep Garmin Personal API and original FIT as the ingestion sources. Hosted sync
 uses bounded requests, a compact sync index and revision-checked database patches.

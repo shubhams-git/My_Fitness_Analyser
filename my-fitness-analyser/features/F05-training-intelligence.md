@@ -44,4 +44,35 @@ has been made: owner confirmed billing, key not yet added, synthetic only.
 Public preview stays synthetic and does not expose Gemini generation. The
 previous private-cloud candidate is retained but its provisioning is deferred.
 
+## Hosted Training refresh with Ergo
+
+Apply `20261203090000_training_ergo_credits.sql` before enabling the hosted
+route. Set the server-only `AI_GATEWAY_API_KEY` and
+`FITNESS_VERCEL_FREE_GATEWAY_VERIFIED=1` for the verified prepaid free-credit
+team. This setting attests that the team has the previously verified budget,
+automatic top-up is off, and purchased credits, Token Pass, provider credentials
+and paid add-ons are absent. Clear it if the account configuration changes.
+Existing OpenRouter consent remains valid for OpenRouter. Members can approve
+Vercel AI Gateway and Amazon Bedrock in Training's AI settings.
+
+Each eligible refresh reads the official Ergo model page's Bedrock Free Credit
+badge, the authenticated team HTTP availability and balance, and the endpoint's
+prices. It pins only Bedrock and reserves a conservative maximum in Postgres
+across members and server instances. The quote counts request bytes plus provider
+framing, prices the full output cap including reasoning, uses the highest applicable
+published rates, and includes 10% cost headroom and a US$0.01 balance margin.
+Holds expire after ten minutes to cover timed-out work and balance reporting lag.
+OpenRouter handles denied or uncertain checks and failed or invalid Ergo responses.
+The same application database coordinates all Training requests using this balance.
+
+Vercel publishes team admission, balance and generation receipts through its REST
+API. Its public model table supplies the separate Free Credit signal. Layout changes
+fail closed. The API does not expose the credit source, automatic top-up, the team
+budget, or a per-request price lock. The verified account settings and Vercel's
+prepaid free-tier enforcement provide the final spending boundary. Requests from
+outside this application do not participate in its Postgres holds.
+[Vercel REST API](https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api) ·
+[Free-credit and prepaid rules](https://vercel.com/academy/ai-gateway/use-ai-credits) ·
+[Ergo provider catalog](https://vercel.com/ai-gateway/models/amazon/ergo-1.0)
+
 Verification results are recorded in STATE.md at the iteration boundary.
