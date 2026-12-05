@@ -64,20 +64,37 @@ test('sign-out cancels pending reads and clears member data before another accou
   }
 });
 
-test('Garmin sync follows hosted batches and keeps the result of a partial save',async t=>{
-  const paths=[],progress=[];
+test('automatic Garmin checks share one request and invalidate saved views only after a commit',async t=>{
+  const paths=[],states=[],events=[],subscription=new AbortController();
+  const timers=t.mock.timers;
+  timers.enable({apis:['setTimeout']});
+  Object.assign(globalThis,{dispatchEvent:event=>events.push(event.type),document:{hidden:false}});
+  const navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:true}});
+  t.after(()=>Object.defineProperty(globalThis,'navigator',navigatorDescriptor));
   t.mock.method(globalThis,'fetch',async(path,options)=>{
+    if(!options.method)return Response.json({viewer:{id:'first'}});
     paths.push(path);
     assert.equal(options.method,'POST');
-    if(paths.length===1)return Response.json({imported:1,failed:1,nextOffset:4,activityId:'saved-run',
-      errors:[{message:'Garmin original still unavailable.'}]});
-    return Response.json({imported:2,complete:false});
+    if(paths.length===1)return Response.json({status:'checking',more:true,retryIn:5});
+    if(paths.length===2)return Response.json({status:'incomplete',imported:1,changedAt:'first-write',activityId:'saved-run',retryIn:60});
+    return Response.json({status:'current',lastSuccessAt:'finished',retryIn:600});
   });
-  const {syncGarmin,garminSyncMessage}=await import('../prototypes/session.js?garmin-test');
-  const result=await syncGarmin({onProgress:batch=>progress.push(batch.imported)});
-  assert.deepEqual(paths,['/api/garmin/sync','/api/garmin/sync?cursor=4&partial=1']);
-  assert.deepEqual(progress,[1]);
-  assert.equal(result.imported,3);
-  assert.equal(result.activityId,'saved-run');
-  assert.equal(garminSyncMessage(result),'3 added · 0 updated. Garmin original still unavailable.');
+  const {observeGarmin,startGarminCheck,refreshView,viewSnapshot}=await import('../prototypes/session.js?garmin-test');
+  const training='/api/training?window=90';
+  await refreshView(training,'training');
+  observeGarmin(state=>states.push(state),subscription.signal);
+  await Promise.all([startGarminCheck(),startGarminCheck()]);
+  assert.deepEqual(paths,['/api/garmin/sync?force=0']);
+  assert.ok(viewSnapshot(training,'training'));
+  assert.equal(startGarminCheck(),undefined);
+  await startGarminCheck({force:true});
+  assert.equal(states.at(-1).activityId,'saved-run');
+  assert.equal(states.at(-1).status,'incomplete');
+  assert.equal(viewSnapshot(training,'training'),undefined);
+  assert.deepEqual(events,['mfa-garmin-saved']);
+  await startGarminCheck({force:true});
+  assert.equal(states.at(-1).lastSuccessAt,'finished');
+  subscription.abort();
+  timers.reset();
 });

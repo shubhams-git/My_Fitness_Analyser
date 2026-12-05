@@ -4,7 +4,7 @@ import { randomUUID,createHash } from 'node:crypto';
 import { CloudLibrary,CloudError,cloudConfig } from './supabase.mjs';
 import { acceptInvitation,authOptions,authorize,finishAuth,register,requireOrigin,signIn,signOut,startOAuth } from './auth.mjs';
 import { GarminCredentials } from './garmin-credentials.mjs';
-import { syncGarminStep } from './garmin-sync.mjs';
+import { checkGarmin } from './garmin-check.mjs';
 import { trainingDataset } from '../prototypes/training-data.mjs';
 import { activityKind, recordedRunIntent } from '../prototypes/activity-kind.js';
 import { CloudJournal,journalProjection,localDay } from './journal.mjs';
@@ -53,7 +53,11 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     const credentials=config.memberAccounts?new GarminCredentials(api,env.GARMIN_CREDENTIAL_ENCRYPTION_KEY):null;
     if(credentials&&route==='garmin-connection'&&request.method==='POST'){
       const body=JSON.parse((await readBody(request,8192)).toString());
-      await credentials.save(body?.key);send(200,{configured:true});return;
+      const claim=await api.json('/rest/v1/rpc/claim_fitness_sync',{method:'POST',body:{}});
+      if(!claim)throw new CloudError(409,'A Garmin check is running. Wait for it to finish, then save your key.');
+      try{await credentials.save(body?.key);}
+      finally{await api.json('/rest/v1/rpc/release_fitness_sync',{method:'POST',body:{claim_id:claim}}).catch(()=>{});}
+      send(200,{configured:true});return;
     }
     const garminConfigured=credentials&&!lightTraining&&['profile','data','training','journal'].includes(route)
       ?await credentials.configured():false;
@@ -123,7 +127,7 @@ export async function privateHandler(request,response,route,{configReader=cloudC
       ]);
       send(200,{user:{...api.user,displayName:profiles[0]?.display_name||api.user.displayName||'Athlete'},garmin:{configured:garminConfigured,connectable:Boolean(credentials)},submissions,historyFrom:'2026-07-01'});return;
     }
-    if(route==='journal'&&request.method==='GET'){const [snapshot,goalVersions]=await Promise.all([new CloudJournal(api).snapshot(),new CloudGoals(api).versions()]);send(200,{...journalProjection(snapshot,{window:new URL(request.url,'http://localhost').searchParams.get('window')||'90',goalVersions}),local:false,cloud:true,viewer:api.user});return;}
+    if(route==='journal'&&request.method==='GET'){const [snapshot,goalVersions]=await Promise.all([new CloudJournal(api).snapshot(),new CloudGoals(api).versions()]);send(200,{...journalProjection(snapshot,{window:new URL(request.url,'http://localhost').searchParams.get('window')||'90',goalVersions}),local:false,cloud:true,viewer:api.user,garminConfigured});return;}
     if(route==='weigh-in'&&request.method==='POST'){send(200,await new CloudJournal(api).save(JSON.parse((await readBody(request,8192)).toString())));return;}
     if(route==='strength-entry'&&request.method==='POST'){send(200,await new CloudJournal(api).saveStrength(JSON.parse((await readBody(request,8192)).toString())));return;}
     if(route==='mass-preview'&&request.method==='POST'){send(200,await new CloudJournal(api).preview(await readBody(request)));return;}
@@ -189,19 +193,7 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     if(route==='restore'&&request.method==='POST'){send(200,await library.restore(JSON.parse((await readBody(request)).toString())));return;}
     if(route==='sync'&&request.method==='POST'){
       const params=new URL(request.url,'http://localhost').searchParams;
-      const offset=Number(params.get('cursor')??0);
-      if(!Number.isSafeInteger(offset)||offset<0||offset>=1000)throw new CloudError(400,'Start a new Garmin sync.');
-      const key=credentials?await credentials.read():null;
-      if(!key)throw new CloudError(409,'Connect Garmin in Account before syncing your account.');
-      const claim=await api.json('/rest/v1/rpc/claim_fitness_sync',{method:'POST',body:{}});if(!claim)throw new CloudError(409,'A Garmin sync is already running.');
-      let result;
-      try{
-        const profiles=await api.json(`/rest/v1/fitness_profiles?owner_id=eq.${api.config.owner}&select=timezone`);
-        result=await syncGarminStep(library,key,{offset,hadFailures:params.get('partial')==='1',
-          recoveryAnchor:localDay(profiles[0]?.timezone||'Australia/Sydney')});
-      }
-      finally{await api.json('/rest/v1/rpc/release_fitness_sync',{method:'POST',body:{claim_id:claim}}).catch(()=>{});}
-      send(200,result);return;
+      send(200,await checkGarmin(api,library,credentials,{force:params.get('force')==='1'}));return;
     }
     if(route==='export'&&request.method==='GET'){
       const data=await library.exportBackup(),key=`${api.config.owner}/exports/${randomUUID()}.json`;

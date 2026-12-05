@@ -112,12 +112,15 @@ export function signInPath(){
 export async function privateResponse(url,options={}){
   if(signingOut&&url!==logoutUrl)throw new DOMException('Sign-out is in progress.','AbortError');
   const write=options.method&&options.method!=='GET';
-  if(write)invalidateFor(url);
+  // A Garmin check usually only reads the provider. Publish cache changes from
+  // the committed checkpoint, so a cooldown or another tab's lease is cheap.
+  const invalidateWrite=write&&!url.startsWith('/api/garmin/sync?');
+  if(invalidateWrite)invalidateFor(url);
   const session=sessionVersion(),epoch=generation;
   const signal=options.signal?AbortSignal.any([options.signal,sessionRequests.signal]):sessionRequests.signal;
   const response=await fetch(url,{cache:'no-store',...options,signal});
   if(epoch!==generation||session!==sessionVersion())throw new DOMException('The session changed.','AbortError');
-  if(response.ok&&write)invalidateFor(url);
+  if(response.ok&&invalidateWrite)invalidateFor(url);
   if(response.status===401||response.status===403&&!write){
     clearSnapshots();
     if(response.status===401){
@@ -141,45 +144,74 @@ export async function privateJson(url,options){
   return result;
 }
 
-export async function syncGarmin({signal,onProgress}={}){
-  const total={imported:0,updated:0,unchanged:0,skipped:0,failed:0,errors:[]};
-  let offset=0;
-  do{
-    const query=offset?`?cursor=${offset}&partial=${total.failed?1:0}`:'';
-    let result;
-    try{
-      result=await privateJson('/api/garmin/sync'+query,{method:'POST',signal});
-    }catch(error){
-      if(signal?.aborted||!offset)throw error;
-      total.errors.push({message:error.message});
-      return {...total,complete:false};
-    }
-    for(const key of ['imported','updated','unchanged','skipped','failed'])total[key]+=result[key]??0;
-    total.errors.push(...(result.errors??[]));
-    total.activityId??=result.activityId;
-    total.complete=result.complete;
-    if(!Number.isInteger(result.nextOffset)||result.nextOffset<=offset)return total;
-    offset=result.nextOffset;
-    onProgress?.(total);
-  }while(!signal?.aborted);
-  signal.throwIfAborted();
+const garminEvents=new EventTarget();
+let garminState,garminEnabled=false,garminRequest,garminTimer,garminDue=0;
+
+export function observeGarmin(callback,signal){
+  garminEvents.addEventListener('state',event=>callback(event.detail),{signal});
+  if(garminState)callback(garminState);
 }
 
-export function garminSyncMessage(result){
-  const saved=result.imported+result.updated;
-  const summary=saved?`${result.imported} added · ${result.updated} updated`:'No new Garmin activities';
-  if(result.complete)return summary+'.';
-  const error=result.errors[0]?.message||'Sync did not finish. Tap Sync Garmin to retry.';
-  return saved?summary+'. '+error:error;
+function publishGarmin(state){
+  garminState=state;
+  garminEvents.dispatchEvent(new CustomEvent('state',{detail:state}));
+}
+
+export function startGarminCheck({force=false}={}){
+  garminEnabled=true;
+  if(garminRequest){
+    const signal=sessionRequests.signal;
+    return force?garminRequest.then(()=>{if(!signal.aborted)return startGarminCheck({force:true});}):garminRequest;
+  }
+  if(document.hidden||signingOut||(!force&&Date.now()<garminDue))return;
+  clearTimeout(garminTimer);
+  if(!navigator.onLine){
+    publishGarmin({...garminState,status:'offline'});
+    return;
+  }
+  publishGarmin({...garminState,status:'checking'});
+  const signal=sessionRequests.signal;
+  garminRequest=privateJson('/api/garmin/sync?force='+Number(force),{method:'POST',signal}).then(next=>{
+    const changed=next.changedAt&&next.changedAt!==garminState?.changedAt;
+    if(changed)invalidateFor('/api/garmin/sync');
+    publishGarmin(next);
+    if(changed)dispatchEvent(new Event('mfa-garmin-saved'));
+    if(next.status==='disconnected')garminEnabled=false;
+    return (next.retryIn??60)*1000;
+  }).catch(error=>{
+    if(signal.aborted||error.name==='AbortError')return;
+    if(error.status===409){
+      garminEnabled=false;
+      publishGarmin({status:'disconnected'});
+      return;
+    }
+    publishGarmin({...garminState,status:navigator.onLine?'unavailable':'offline'});
+    return 60000;
+  }).then(delay=>{
+    if(signal.aborted||delay===undefined||!garminEnabled)return;
+    garminDue=Date.now()+delay;
+    garminTimer=setTimeout(()=>startGarminCheck(),delay);
+  }).finally(()=>{garminRequest=null;});
+  return garminRequest;
+}
+
+export function resumeGarmin(){
+  if(garminState?.status==='offline'&&navigator.onLine)garminDue=0;
+  if(garminEnabled)startGarminCheck();
 }
 
 export async function logout(){
   // Stop outstanding refreshes before revoking the browser's current session.
   signingOut=true;
+  clearTimeout(garminTimer);
+  garminDue=0;
   sessionRequests.abort();
   sessionRequests=new AbortController();
   try{await privateJson(logoutUrl,{method:'POST'});}
-  finally{signingOut=false;}
+  catch(error){signingOut=false;setTimeout(resumeGarmin,0);throw error;}
+  garminEnabled=false;
+  garminState=undefined;
+  signingOut=false;
   try{
     for(const key of Object.keys(localStorage)){
       if(key.startsWith('mfa-private:')||key.startsWith('mfa-prototype:'))localStorage.removeItem(key);

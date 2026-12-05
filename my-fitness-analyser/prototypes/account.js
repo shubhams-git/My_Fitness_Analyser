@@ -1,6 +1,6 @@
 import {mountGoals} from './goals-view.js';
 import {mountZoneSettings} from './zone-settings.js';
-import { privateJson,refreshView,syncGarmin,garminSyncMessage } from './session.js';
+import { observeGarmin,privateJson,refreshView,startGarminCheck } from './session.js';
 import { mountCoaching } from './coaching.js';
 import { heartRateSources } from './coaching-content.js';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -28,8 +28,13 @@ const accountMarkup = `
       <section class="ac-garmin" id="garmin-connection" tabindex="-1">
         <div class="ac-card-heading"><h3>Garmin Connect</h3><span class="ac-badge" id="garmin-status"></span></div>
         <p id="garmin-description"></p>
+        <div id="garmin-sync-state" class="ac-sync-state" hidden>
+          <p id="garmin-sync-message" role="status"></p>
+          <p id="garmin-last-check" hidden>Last successful check <time></time></p>
+          <a id="garmin-latest" hidden>Open synced session</a>
+        </div>
         <div class="ac-actions">
-          <button id="sync-garmin" class="primary-button" type="button" hidden>Sync Garmin</button>
+          <button id="sync-garmin" class="secondary-button" type="button" hidden>Check now</button>
           <button id="replace-garmin-key" class="text-button" type="button" aria-expanded="false" aria-controls="garmin-key-form" hidden>Replace API key</button>
         </div>
         <form id="garmin-key-form" method="post" hidden>
@@ -199,18 +204,60 @@ exportLink.addEventListener('click',async event=>{
  finally{exportLink.removeAttribute('aria-disabled');}
 });
 const garminForm=$('#garmin-key-form'),garminKey=$('#garmin-key'),replaceKey=$('#replace-garmin-key');
+const checkGarmin=$('#sync-garmin'),garminBadge=$('#garmin-status');
+let garminConnected=false,garminState;
+const syncCopy={
+ idle:['Automatic','Garmin checks for new data when you open the app.'],
+ checking:['Checking','Looking for new Garmin data…'],
+ current:['Up to date','Garmin checks for new data while the app is open.'],
+ reconnect:['Reconnect','Replace your Personal API key to resume automatic checks.'],
+ 'original-pending':['Waiting for Garmin','Garmin listed a session and is still preparing the original recording.'],
+ 'rate-limited':['Waiting for Garmin','Garmin asked us to wait. This check will retry automatically.'],
+ recovery:['Recovery delayed','Activities are up to date. Garmin recovery data will be checked again.'],
+ 'history-limit':['History limit','Garmin returned more than 1,000 activities. Your saved sessions are available.'],
+ incomplete:['Sync incomplete','Some Garmin activities could not be imported. You can try again.'],
+ provider:['Garmin unavailable','Garmin didn’t respond. Your saved activities are available.'],
+ storage:['Sync delayed','The app couldn’t confirm the save. You can try again.'],
+ unavailable:['Sync delayed','The check couldn’t finish. You can try again.'],
+ offline:['Offline','Garmin will be checked when you’re back online.'],
+ disconnected:['Reconnect','Save your Personal API key to resume automatic checks.']
+};
+function showGarminStatus(){
+ const {status='idle',lastSuccessAt,imported=0,updated=0,activityId}=garminState??{};
+ const [label,message]=syncCopy[status]??syncCopy.unavailable;
+ const attention=!['idle','checking','current'].includes(status);
+ garminBadge.textContent=garminConnected?label:'Not connected';
+ garminBadge.toggleAttribute('data-connected',garminConnected&&!attention);
+ garminBadge.toggleAttribute('data-attention',garminConnected&&attention);
+ $('#garmin-sync-state').hidden=!garminConnected;
+ const saved=[imported?`${imported} ${imported===1?'activity':'activities'} added`:'',
+  updated?`${updated} ${updated===1?'activity':'activities'} updated`:''].filter(Boolean).join(' · ');
+ const copy=saved?`${saved}. ${status==='current'?'':message}`.trim():message;
+ const messageNode=$('#garmin-sync-message');
+ if(messageNode.textContent!==copy)messageNode.textContent=copy;
+ const timestamp=$('#garmin-last-check'),time=timestamp.querySelector('time');
+ timestamp.hidden=!lastSuccessAt;
+ if(lastSuccessAt){
+  time.dateTime=lastSuccessAt;
+  time.textContent=new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeStyle:'short'}).format(new Date(lastSuccessAt));
+ }
+ const link=$('#garmin-latest');
+ link.hidden=!activityId;
+ if(activityId)link.href='/app.html?activity='+encodeURIComponent(activityId);
+ checkGarmin.hidden=!garminConnected||status==='reconnect'||status==='disconnected';
+ checkGarmin.disabled=['checking','rate-limited','offline'].includes(status);
+ checkGarmin.textContent=attention?'Retry sync':'Check now';
+}
 function showGarmin({configured,connectable}){
- $('#garmin-status').textContent=configured?'Connected':'Not connected';
- $('#garmin-status').toggleAttribute('data-connected',configured);
- $('#garmin-description').textContent=configured
-   ?'Sync activities and available sleep and recovery summaries into your private record.'
-   :connectable?'Enter the Personal API key from your Garmin Connect account to finish setup.':'You can import original FIT recordings below.';
- $('#sync-garmin').hidden=!configured;
+ garminConnected=configured;
+ $('#garmin-description').hidden=configured;
+ $('#garmin-description').textContent=connectable?'Enter your Garmin Personal API key to import activities and available recovery data.':'You can import original FIT recordings below.';
  garminForm.hidden=!connectable||configured;
  replaceKey.hidden=!connectable||!configured;
  replaceKey.setAttribute('aria-expanded','false');
  replaceKey.textContent='Replace API key';
  garminForm.querySelector('button').textContent=configured?'Save replacement key':'Connect Garmin';
+ showGarminStatus();
 }
 function showProfile(p){
  $('#member-name').textContent=p.user.displayName;
@@ -235,31 +282,17 @@ garminForm.addEventListener('submit',async event=>{
   await privateJson('/api/private?route=garmin-connection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:garminKey.value})});
   garminForm.reset();
   showGarmin({configured:true,connectable:true});
-  status.textContent='Garmin connected. Sync Garmin to bring in your data.';
-  $('#sync-garmin').focus();
- }catch(error){status.textContent=error.message;}
+  status.textContent='Garmin key saved.';
+  $('#garmin-connection').focus({preventScroll:true});
+  startGarminCheck({force:true});
+ }catch(error){if(!signal.aborted)status.textContent=error.message;}
  finally{button.disabled=replaceKey.disabled=false;}
 });
-$('#sync-garmin').addEventListener('click',async event=>{
- const button=event.currentTarget,status=$('#garmin-key-status');
- button.disabled=true;
- status.textContent='Checking Garmin for new recordings…';
- try{
-  const result=await syncGarmin({signal,onProgress:progress=>{
-   const saved=progress.imported+progress.updated;
-   status.textContent=saved?`${saved} saved. Checking the rest of your history…`:'Checking your Garmin history…';
-  }});
-  status.textContent=garminSyncMessage(result);
-  if(result.activityId){
-   const link=document.createElement('a');
-   link.href='/app.html?activity='+encodeURIComponent(result.activityId);
-   link.textContent='Open latest synced session ↗';
-   status.append(' ',link);
-  }
- }catch(error){
-  if(!signal.aborted)status.textContent=error.message;
- }finally{button.disabled=false;}
-});
+checkGarmin.addEventListener('click',()=>startGarminCheck({force:true}));
+observeGarmin(state=>{
+ garminState=state;
+ showGarminStatus();
+},signal);
 $('#fit-file').addEventListener('change',async event=>{const file=event.target.files[0];if(!file)return;const out=$('#fit-status');event.target.value='';if(file.size>3.5*1024*1024){out.textContent='Choose a FIT file no larger than 3.5 MB.';return;}event.target.disabled=true;out.textContent='Saving your recording…';try{const r=await privateJson('/api/import',{method:'POST',body:file});out.innerHTML=`${r.duplicate?'Already in your record.':'Recording saved.'} <a href="/app.html?activity=${encodeURIComponent(r.activity.id)}">Open session ↗</a>`;}catch(e){out.textContent=e.message;}finally{event.target.disabled=false;}});
 $('#screenshots').addEventListener('change',event=>{$('#file-selection').textContent=event.target.files.length+' screenshots selected';});
 $('#screenshot-form').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget,files=[...$('#screenshots').files],button=form.querySelector('button'),out=$('#screenshot-status'),provider=$('#provider').value,fileSelection=$('#file-selection');if(!files.length||files.length>20||files.some(f=>f.size>3.5*1024*1024)){out.textContent='Choose up to 20 JPG or PNG files, each smaller than 3.5 MB.';return;}button.disabled=true;const batch=crypto.randomUUID();let done=0;try{for(const file of files){out.textContent=`Saving screenshot ${done+1} of ${files.length}…`;await privateJson('/api/private?route=screenshots',{method:'POST',headers:{'x-source-provider':provider,'x-import-batch':batch,'x-original-name':encodeURIComponent(file.name)},body:file});done++;}out.textContent=`${done} screenshots saved privately for review. They will appear as runs after their dates and figures are checked.`;form.reset();fileSelection.textContent='JPG or PNG · up to 20 images · 3.5 MB each';const profile=await refreshView('/api/private?route=profile','account',{force:true});if(!signal.aborted)showProfile(profile);}catch(e){out.textContent=`${done} saved. ${e.message} You can retry; identical images will not duplicate.`;}finally{button.disabled=false;}});

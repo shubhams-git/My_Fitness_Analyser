@@ -1,5 +1,5 @@
 import {goalMarkup} from './goals-view.js';
-import { refreshView,syncGarmin,garminSyncMessage } from './session.js';
+import { privateJson,refreshView } from './session.js';
 import { recordedTime } from './training-format.js';
 import { activityLabels } from './activity-kind.js';
 
@@ -39,7 +39,7 @@ function detail(s){
 }
 function url(next){return next==='today'?'/training':'/training?view='+next;}
 function rows(sessions){return sessions.map(s=>`<a class="td-session" href="${detail(s)}"><span class="td-date">${date(s.date)}</span><span class="td-session-name"><strong>${esc(s.title)}</strong><small>${label(s.kind)} · ${esc(s.source)}${s.sourceKind==='screenshot'?' summary':''}</small></span><span><strong>${distance(s.distanceM)}</strong><small>${time(s.durationS)}</small></span><span class="td-pace">${s.paceSPerKm===null?'':pace(s.paceSPerKm)+' <small>/km</small>'}</span>${arrow}</a>`).join('');}
-function latest(){const s=data.latestSession??data.sessions.find(session=>session.run)??data.sessions[0];if(!s)return `<section class="td-latest td-empty" aria-labelledby="latest-title"><h2 id="latest-title">Add your first activity</h2><p>Sync Garmin, import a FIT recording or send a screenshot from Nike Run Club or Strava for review.</p><a class="primary-button" href="/account#connections">Go to Garmin &amp; imports</a></section>`;
+function latest(){const s=data.latestSession??data.sessions.find(session=>session.run)??data.sessions[0];if(!s)return `<section class="td-latest td-empty" aria-labelledby="latest-title"><h2 id="latest-title">Add your first activity</h2><p>Connect Garmin for automatic imports, add a FIT recording or send a screenshot for review.</p><a class="primary-button" href="/account#connections">Go to Garmin &amp; imports</a></section>`;
  const metrics=[s.distanceM>0&&['Distance',distance(s.distanceM)],s.paceSPerKm!=null&&['Average pace',pace(s.paceSPerKm)+' /km'],s.durationS!=null&&['Recorded time',recordedTime(s.durationS)]].filter(Boolean);
  const checkin=s.run&&!s.checkinComplete;
  return `<section class="td-latest" aria-labelledby="latest-title"><div class="td-section-top"><h2 id="latest-title">${s.run?'Latest run':'Latest activity'}</h2><time datetime="${esc(s.date)}">${date(s.date)}</time></div><div class="td-latest-title"><h3>${esc(s.title)}</h3></div>${metrics.length?`<dl class="td-latest-metrics">${metrics.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>`:''}<div class="td-latest-actions">${checkin?`<a class="primary-button" href="${detail(s)}#checkin">Log how it felt</a><a class="text-button" href="${detail(s)}">View run</a>`:`<a class="primary-button" href="${detail(s)}">${s.run?'View run':'View activity'}</a>${s.run?`<a class="text-button" href="${detail(s)}&amp;edit=1#checkin">Edit check-in</a>`:''}`}</div></section>`;}
@@ -60,7 +60,7 @@ function windows(){return `<div class="tr-window" role="group" aria-label="Histo
 let coachingRoot,disposeProgress;
 function render(){
  disposeProgress?.();
- root.innerHTML=`<main id="training-main" class="td-main" data-view="${view}">${view==='today'?`<div class="td-page-heading"><div><h1>Training</h1><p><time datetime="${esc(data.anchor)}">${new Date(data.anchor+'T12:00Z').toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})}</time>${data.dataset==='synthetic'?' · Synthetic preview':''}</p></div></div><div class="td-home-grid">${latest()}${data.sessions.length?`<section class="td-coach" id="home-coach" aria-label="Coaching brief"></section><aside>${week()}${workouts()}${data.cloud&&data.goals?.weekly?.status&&data.goals.weekly.status!=='unset'?goalMarkup(data.goals.weekly,'weekly-distance'):''}</aside>`:''}</div>${data.sessions.length?`<section class="td-recent" aria-labelledby="recent-title"><div class="td-section-top"><h2 id="recent-title">Recent activities</h2><a href="${url('sessions')}">All sessions ${arrow}</a></div><div class="td-session-list">${rows(data.sessions.slice(0,4))}</div></section>`:''}`:view==='sessions'?sessions():`<div class="td-page-heading"><div><h1>Progress</h1><p>Compare your runs by month.</p></div>${windows()}</div><section id="progress" class="pr-section" aria-label="Training progress"></section><details class="td-record-details"><summary>Sources and calculations</summary><p>Running totals include recorded runs and imported summaries. On the private app, Garmin treadmill runs count toward running volume. Cycling is tracked separately. Recorded time can come from timer, running, moving or elapsed time. GPS efforts and zone charts require samples. Missing sessions are unknown.</p></details>`}<footer class="td-footer"><a href="/account#connections">Garmin &amp; imports</a><span id="sync-status" role="status"></span>${data.local||data.garminConfigured?'<button class="text-button" id="sync">Sync Garmin</button>':''}</footer></main><p class="td-notice" id="notice" role="status"></p>`;
+ root.innerHTML=`<main id="training-main" class="td-main" data-view="${view}">${view==='today'?`<div class="td-page-heading"><div><h1>Training</h1><p><time datetime="${esc(data.anchor)}">${new Date(data.anchor+'T12:00Z').toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})}</time>${data.dataset==='synthetic'?' · Synthetic preview':''}</p></div></div><div class="td-home-grid">${latest()}${data.sessions.length?`<section class="td-coach" id="home-coach" aria-label="Coaching brief"></section><aside>${week()}${workouts()}${data.cloud&&data.goals?.weekly?.status&&data.goals.weekly.status!=='unset'?goalMarkup(data.goals.weekly,'weekly-distance'):''}</aside>`:''}</div>${data.sessions.length?`<section class="td-recent" aria-labelledby="recent-title"><div class="td-section-top"><h2 id="recent-title">Recent activities</h2><a href="${url('sessions')}">All sessions ${arrow}</a></div><div class="td-session-list">${rows(data.sessions.slice(0,4))}</div></section>`:''}`:view==='sessions'?sessions():`<div class="td-page-heading"><div><h1>Progress</h1><p>Compare your runs by month.</p></div>${windows()}</div><section id="progress" class="pr-section" aria-label="Training progress"></section><details class="td-record-details"><summary>Sources and calculations</summary><p>Running totals include recorded runs and imported summaries. On the private app, Garmin treadmill runs count toward running volume. Cycling is tracked separately. Recorded time can come from timer, running, moving or elapsed time. GPS efforts and zone charts require samples. Missing sessions are unknown.</p></details>`}<footer class="td-footer"><a href="/account#connections">Garmin &amp; imports</a><span id="sync-status" role="status"></span>${data.local?'<button class="text-button" id="sync">Sync Garmin</button>':''}</footer></main><p class="td-notice" id="notice" role="status"></p>`;
  if(view==='progress')disposeProgress=mountProgress($('#progress'),data);
  if(view==='today'){const target=$('#home-coach');if(target&&data.cloud){if(coachingRoot)target.replaceWith(coachingRoot);else{
   coachingRoot=target;
@@ -108,13 +108,9 @@ function bind(){
   syncMessage='Checking Garmin for new recordings…';
   showSyncStatus();
   try{
-   const result=await syncGarmin({signal,onProgress:progress=>{
-    const saved=progress.imported+progress.updated;
-    syncMessage=saved?`${saved} saved. Checking the rest of your history…`:'Checking your Garmin history…';
-    showSyncStatus();
-   }});
+   const result=await privateJson('/api/garmin/sync',{method:'POST',signal});
    if(signal.aborted)return;
-   syncMessage=garminSyncMessage(result);
+   syncMessage=result.imported||result.updated?`${result.imported} added · ${result.updated} updated.`:'No new Garmin activities.';
    syncedActivity=result.activityId;
    if(result.imported||result.updated||result.complete){
     await load(windowChoice,{force:true}).catch(()=>{
@@ -147,7 +143,7 @@ async function load(choice,{force}){
 }
 signal.addEventListener('abort',()=>disposeProgress?.(),{once:true});
 render();
-if(view==='today')return next=>{
+return next=>{
  const focus=root.contains(document.activeElement)?document.activeElement:null;
  const href=focus?.closest('a[href]')?.getAttribute('href');
  const top=scrollY;

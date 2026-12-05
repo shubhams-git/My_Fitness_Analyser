@@ -55,10 +55,10 @@ const feeds={
  }
 };
 
-export async function fetchGarminRecovery(client,anchor){
+export async function fetchGarminRecovery(client,anchor,{onError}={}){
  const start=dateBefore(anchor,RECOVERY_DAYS-1),signal=AbortSignal.timeout(12000);
  const steps=client.json(`/usersummary-service/stats/steps/daily/${start}/${anchor}`,{signal})
-  .then(rows=>Array.isArray(rows)?rows:[],()=>[]);
+  .then(rows=>Array.isArray(rows)?rows:[],error=>{onError?.(error);return [];});
  const results=await Promise.all(Object.entries(feeds).map(async([domain,feed])=>{
   try{
    const rows=feed.rows(await client.json(feed.path(start,anchor),{signal}));
@@ -77,7 +77,7 @@ export async function fetchGarminRecovery(client,anchor){
     }else byDate[date]={...values,...quality};
    }
    return [domain,{state:'fetched',through:anchor,days:Object.fromEntries(Object.entries(byDate).filter(([,value])=>value))}];
-  }catch{return [domain,{state:'unavailable',through:anchor}];}
+  }catch(error){onError?.(error);return [domain,{state:'unavailable',through:anchor}];}
  }));
  const output=Object.fromEntries(results);
  if(output.wellness.state==='fetched'){

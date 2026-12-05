@@ -106,3 +106,23 @@ next scaling change when library size makes per-batch writes expensive.
 - [Independent MCP over the official Personal API](https://github.com/danchupin/garmin-mcp)
 - [Supabase usage quotas](https://supabase.com/docs/guides/platform/billing-on-supabase)
 - [Supabase hybrid search](https://supabase.com/docs/guides/ai/hybrid-search)
+
+## Automatic hosted checks, 5 December 2026
+
+The signed-in app checks Garmin after opening a linked account, resumes when
+the app returns online or becomes visible, and checks again after ten minutes
+while open. Account shows the latest successful activity check and offers
+**Check now** or **Retry sync**. A renewal prompt appears when Garmin rejects
+access. Manual retries bypass the normal interval and observe Garmin’s
+rate-limit wait.
+
+Apply `20261205100000_garmin_sync_checkpoint.sql` before releasing the app.
+Supabase keeps the cursor, counts, status and retry time under the existing
+owner-scoped lease. The next request verifies the previous page boundary and
+restarts the scan if Garmin moved it. Existing recordings are matched before
+requesting detail and FIT files. A lost acknowledgement can replay a batch
+against the saved identity and original hash. Each committed batch can refresh
+Training and Sessions while later work continues. Recovery runs separately,
+normally once an hour, and can be refreshed by a manual check. Provider requests
+retry transient failures within a deadline and respect longer retry delays.
+The existing supported history window and activity types apply.

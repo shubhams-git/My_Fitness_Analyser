@@ -46,11 +46,12 @@ export function garminHeartProfile(rows) {
   return Object.keys(profile).length > 1 ? profile : null;
 }
 
-export async function fetchGarminHeartProfile(client) {
+export async function fetchGarminHeartProfile(client,{onError}={}) {
   try {
     const rows = await client.json('/biometric-service/heartRateZones/v2', {signal:AbortSignal.timeout(8000)});
     return garminHeartProfile(rows);
-  } catch {
+  } catch(error) {
+    onError?.(error);
     return null;
   }
 }

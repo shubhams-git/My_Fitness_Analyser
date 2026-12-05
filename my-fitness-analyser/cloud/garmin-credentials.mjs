@@ -9,6 +9,10 @@ function encryptionKey(value){
 
 function context(owner){return Buffer.from('fitness:garmin:v1:'+owner);}
 
+export class GarminKeyError extends CloudError {
+  constructor(){super(503,'Your stored Garmin key could not be opened. Reconnect Garmin in Account.');}
+}
+
 export function sealGarminKey(key,owner,secret){
   const nonce=randomBytes(12),cipher=createCipheriv('aes-256-gcm',encryptionKey(secret),nonce);
   cipher.setAAD(context(owner));
@@ -25,7 +29,7 @@ export function openGarminKey(envelope,owner,secret){
     decipher.setAAD(context(owner));
     decipher.setAuthTag(bytes.subarray(12,28));
     return Buffer.concat([decipher.update(bytes.subarray(28)),decipher.final()]).toString('utf8');
-  }catch{throw new CloudError(503,'Your stored Garmin key could not be opened. Reconnect Garmin in Account.');}
+  }catch{throw new GarminKeyError();}
 }
 
 export class GarminCredentials {

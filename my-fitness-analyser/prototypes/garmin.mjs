@@ -3,6 +3,7 @@ import {supportedGarminKind} from './activity-kind.js';
 import { readFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import { inflateRawSync } from 'node:zlib';
+import { setTimeout as wait } from 'node:timers/promises';
 import {fetchGarminRecovery,mergeGarminRecovery} from './garmin-recovery.mjs';
 
 const base='https://personal.connectapi.garmin.com';
@@ -36,22 +37,55 @@ export function fitFromZip(bytes){
 }
 
 export class GarminClient {
-  constructor(key,{fetcher=fetch,pause=ms=>new Promise(r=>setTimeout(r,ms))}={}){this.key=key;this.fetcher=fetcher;this.pause=pause;this.token=null;}
+  constructor(key,{fetcher=fetch,pause=(ms,signal)=>wait(ms,undefined,{signal})}={}){
+    this.key=key;this.fetcher=fetcher;this.pause=pause;this.token=null;this.authenticating=null;
+  }
   async request(path,{method='GET',authorization=null,binary=false,refresh=true,signal}={}){
     if(!authorization&&!this.token)await this.authenticate(signal);
+    const sentToken=this.token;
     for(let attempt=0;attempt<3;attempt++){
-      let response;try{response=await this.fetcher(base+path,{method,redirect:'error',signal:signal||AbortSignal.timeout(30000),headers:{Authorization:authorization||`Bearer ${this.token}`,Accept:binary?'application/x-zip-compressed':'*/*'}});}catch{throw new Error('Garmin could not be reached. Try syncing again.');}
-      if(response.status===401&&!authorization&&refresh){await this.authenticate(signal);return this.request(path,{method,binary,refresh:false,signal});}
-      if(!signal&&[429,500,502,503,504].includes(response.status)&&attempt<2){const retry=Number(response.headers.get('retry-after'));await this.pause(Number.isFinite(retry)&&retry>0?Math.min(retry*1000,30000):500*2**attempt);continue;}
+      signal?.throwIfAborted();
+      const timeout=AbortSignal.timeout(8000);
+      let response;
+      try{
+        response=await this.fetcher(base+path,{method,redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout,
+          headers:{Authorization:authorization||`Bearer ${sentToken}`,Accept:binary?'application/x-zip-compressed':'*/*'}});
+      }catch{
+        signal?.throwIfAborted();
+        if(attempt===2)throw new Error('Garmin could not be reached.');
+        await this.pause(500*2**attempt,signal);
+        continue;
+      }
+      if(!response.ok)void response.body?.cancel().catch(()=>{});
+      if(response.status===401&&!authorization&&refresh){
+        if(this.token===sentToken)await this.authenticate(signal);
+        return this.request(path,{method,binary,refresh:false,signal});
+      }
+      const header=response.headers.get('retry-after');
+      const retryAfter=header===null?0:Math.max(0,/^\d+$/.test(header)?Number(header):Math.ceil((Date.parse(header)-Date.now())/1000))||0;
+      if([429,500,502,503,504].includes(response.status)&&attempt<2&&retryAfter<=3){
+        await this.pause(retryAfter?retryAfter*1000:500*2**attempt,signal);
+        continue;
+      }
       if(!response.ok){
         const error=new Error(response.status===401||response.status===403?'Garmin access was denied. Check or renew your Garmin Personal API key.':`Garmin request failed (HTTP ${response.status}). Retry sync to continue.`);
         error.status=response.status;
+        error.retryAfter=retryAfter;
         throw error;
       }
       let size=0;const chunks=[];for await(const chunk of response.body){size+=chunk.length;if(size>limit)throw new Error('Garmin response exceeds the supported size.');chunks.push(chunk);}return Buffer.concat(chunks);
     }
   }
-  async authenticate(signal){const token=(await this.request('/personalapitoken-service/personal-api/personal-api-key/token',{method:'POST',authorization:`ApiKey ${this.key}`,signal})).toString().trim();if(!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token))throw new Error('Garmin returned an unexpected access token.');this.token=token;}
+  async authenticate(signal){
+    this.authenticating??=this.request('/personalapitoken-service/personal-api/personal-api-key/token',{
+      method:'POST',authorization:`ApiKey ${this.key}`,signal
+    }).then(bytes=>{
+      const token=bytes.toString().trim();
+      if(!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token))throw new Error('Garmin returned an unexpected access token.');
+      this.token=token;
+    }).finally(()=>{this.authenticating=null;});
+    return this.authenticating;
+  }
   async json(path,options){try{return JSON.parse((await this.request(path,options)).toString());}catch(e){if(e instanceof SyntaxError)throw new Error('Garmin returned unexpected activity data.');throw e;}}
 }
 

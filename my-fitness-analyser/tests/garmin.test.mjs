@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp,readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,6 +11,7 @@ import { LocalLibrary,applyGarmin,decodeActivity } from '../prototypes/library.m
 import {fitCoachingAnalytics} from '../prototypes/garmin-coaching.mjs';
 import { fitFromZip,GarminClient,GarminSync } from '../prototypes/garmin.mjs';
 import {syncGarminStep} from '../cloud/garmin-sync.mjs';
+import {checkGarmin} from '../cloud/garmin-check.mjs';
 import {CloudLibrary,emptyLibrary} from '../cloud/supabase.mjs';
 
 function fit(distance=100){const e=new Encoder(),start=new Date('2026-01-01T00:00:00Z');e.onMesg(Profile.MesgNum.FILE_ID,{type:'activity',manufacturer:'development',product:1,timeCreated:start});e.onMesg(Profile.MesgNum.RECORD,{timestamp:start,distance:0});e.onMesg(Profile.MesgNum.RECORD,{timestamp:new Date(+start+60000),distance});e.onMesg(Profile.MesgNum.SESSION,{startTime:start,timestamp:new Date(+start+60000),sport:'running',totalDistance:distance,totalTimerTime:60,totalElapsedTime:60});return Buffer.from(e.close());}
@@ -141,4 +143,96 @@ test('hosted Garmin sync saves a long run and skips its FIT on retry after a par
   assert.equal(Object.keys(state.activities).length,6);
   assert.equal(uploads.size,6);
   assert.ok(state.garminSync.lastSuccessAt);
+});
+
+test('hosted Garmin retries a temporary 500 under its deadline and shares concurrent token renewals',async()=>{
+  let tokens=0,listCalls=0;
+  const client=new GarminClient('synthetic-key',{pause:async()=>{},fetcher:async(url,{headers})=>{
+    if(url.includes('token'))return new Response(`test.token.${++tokens}`);
+    if(headers.Authorization==='Bearer test.token.1')return new Response(null,{status:401});
+    if(url.endsWith('/list')&&++listCalls===1)return new Response(null,{status:500});
+    return Response.json([]);
+  }});
+  const signal=AbortSignal.timeout(5000);
+  const [list,detail]=await Promise.all([client.json('/list',{signal}),client.json('/detail',{signal})]);
+  assert.deepEqual([list,detail],[[],[]]);
+  assert.equal(tokens,2);
+  assert.equal(listCalls,2);
+});
+
+test('a resumed hosted scan restarts when Garmin inserts an activity ahead of its checkpoint',async()=>{
+  const activities=Array.from({length:20},(_,i)=>({activityId:200-i,startTimeLocal:'2026-11-29',activityType:{typeKey:'breathwork'}}));
+  const offsets=[];
+  const client={json:async path=>{
+    const offset=Number(new URL(path,'https://garmin.invalid').searchParams.get('start'));
+    offsets.push(offset);
+    return activities.slice(offset,offset+20);
+  }};
+  const library={
+    garminSnapshot:async()=>({state:emptyLibrary()}),
+    mutateGarmin:async fn=>fn(emptyLibrary())
+  };
+  const result=await syncGarminStep(library,'test',{offset:4,previousId:'196',client});
+  assert.deepEqual(offsets,[3,0,20]);
+  assert.equal(result.complete,true);
+  assert.equal(result.skipped,20);
+});
+
+test('the owner lease persists progress and backoff across Garmin requests and isolates members',async()=>{
+  const db=new PGlite();
+  try{
+    const owner='10000000-0000-4000-8000-000000000001',other='10000000-0000-4000-8000-000000000002';
+    await db.exec(`create role authenticated; create role anon; create schema auth;
+      create function auth.uid() returns uuid language sql stable as
+      $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+      grant usage on schema auth to authenticated;
+      create table fitness_owners(owner_id uuid primary key);
+      create table fitness_libraries(owner_id uuid primary key,revision bigint,state jsonb);
+      insert into fitness_owners values('${owner}'),('${other}');`);
+    const original=await readFile(new URL('../supabase/migrations/20261105_private_library.sql',import.meta.url),'utf8');
+    await db.exec(original.slice(original.indexOf('create table public.fitness_sync_leases'),original.indexOf('insert into storage.buckets')));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261205100000_garmin_sync_checkpoint.sql',import.meta.url),'utf8'));
+    const use=async id=>db.query("select set_config('request.jwt.claim.sub',$1,false)",[id]);
+    await db.exec('set role authenticated');
+    await use(owner);
+    const rpc=async (name,args=[])=>{
+      const {rows}=await db.query(`select public.${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) as result`,args);
+      return rows[0].result;
+    };
+    const claim=await rpc('claim_garmin_check',[false]);
+    assert.equal((await rpc('claim_garmin_check',[true])).busy,true);
+    await use(other);
+    const otherClaim=await rpc('claim_garmin_check',[false]);
+    assert.notEqual(otherClaim.claimId,claim.claimId);
+    assert.equal(await rpc('finish_garmin_check',[claim.claimId,{},0]),false);
+    await use(owner);
+    assert.equal(await rpc('finish_garmin_check',[claim.claimId,{status:'checking',phase:'activities',offset:4,
+      previousId:'197',startedAt:new Date().toISOString(),imported:1,updated:0},0]),true);
+    const api={config:{owner},json:async (path,{body})=>{
+      const name=path.split('/').at(-1);
+      if(name==='claim_garmin_check')return rpc(name,[body.force_check]);
+      if(name==='finish_garmin_check')return rpc(name,[body.claim,body.job,body.retry_seconds]);
+      throw new Error('Unexpected private request');
+    }};
+    let listCalls=0,metadata;
+    const library={
+      garminSnapshot:async()=>({state:emptyLibrary()}),
+      mutateGarmin:async fn=>fn(metadata=emptyLibrary())
+    };
+    const credentials={read:async()=> 'synthetic-key'};
+    const clientFactory=()=>({json:async path=>{
+      assert.match(path,/start=3&/);
+      listCalls++;
+      throw Object.assign(new Error('Wait'),{status:429,retryAfter:900});
+    }});
+    const rateLimit=await checkGarmin(api,library,credentials,{clientFactory});
+    assert.equal(rateLimit.status,'rate-limited');
+    assert.equal(rateLimit.imported,1);
+    assert.equal(rateLimit.retryIn,900);
+    assert.equal(metadata.garminSync.complete,false);
+    assert.equal((await checkGarmin(api,library,credentials,{force:true,clientFactory})).status,'rate-limited');
+    assert.equal(listCalls,1);
+    await use(other);
+    assert.deepEqual((await rpc('claim_garmin_check',[false])).job,{});
+  }finally{await db.close();}
 });

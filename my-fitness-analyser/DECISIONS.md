@@ -9,6 +9,11 @@ Training lease. The route is gated by the operator's verified free-credit billin
 configuration. Guard failures continue to OpenRouter. See the
 [Training feature record](features/F05-training-intelligence.md#hosted-training-refresh-with-ergo).
 
+D63 - Run hosted Garmin checks from the signed-in app, 5 December 2026.
+Use the existing per-owner database lease to checkpoint paginated work and share
+cooldowns across tabs. Keep FIT ingestion and recovery in separate steps, use
+provider-directed backoff, and keep manual retry in Account. See [F04](features/F04-garmin-local-sync.md#automatic-hosted-checks-5-december-2026).
+
 D62 - Use official Garmin pull and commit new activities incrementally, 30 November 2026.
 Keep Garmin Personal API and original FIT as the ingestion sources. Hosted sync
 uses bounded requests, a compact sync index and revision-checked database patches.

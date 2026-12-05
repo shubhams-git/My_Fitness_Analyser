@@ -1,4 +1,4 @@
-import { logout,refreshView,signInPath,viewSnapshot } from './session.js';
+import { logout,refreshView,resumeGarmin,signInPath,startGarminCheck,viewSnapshot } from './session.js';
 
 const training=()=>import('./training.js').then(module=>module.mountTraining);
 const pages={
@@ -202,11 +202,23 @@ async function show(url,{key,restore,focus=false,force=false}={}){
       };
       performance.mark('training-content-ready');
     }
+    if(route.tag==='training')current.updateGarmin=()=>{
+      const latest=readRoute(new URL(location.href));
+      const pending=refreshView(latest.endpoint,latest.tag,{force:true,priority:'high'});
+      if(current.updateToday)return current.updateToday(pending);
+      return pending.then(next=>{
+        if(!content.signal.aborted&&latest.endpoint===readRoute(new URL(location.href))?.endpoint)refresh(next);
+      }).catch(error=>{
+        if(!content.signal.aborted&&error.name!=='AbortError')
+          retry(sync,'Showing saved training.',current.updateGarmin,'Refresh');
+      });
+    };
     if(route.view==='account'){
       root.querySelector('.ac-controls')?.append(document.querySelector('#account-controls').content.cloneNode(true));
       updateMotion();
     }
     current.ready=true;
+    if(data.garminConfigured||data.garmin?.configured&&(data.user?.id||data.viewer?.id))startGarminCheck();
     if(reposition)position({...place,focus:place.focus||restoreHeading});
     return {root,sync};
   };
@@ -315,7 +327,10 @@ function refreshVisibleTraining(){
   void current.updateToday(refreshView(current.route.endpoint,current.route.tag,{priority:'high'}));
 }
 document.addEventListener('visibilitychange',refreshVisibleTraining);
+document.addEventListener('visibilitychange',resumeGarmin);
+addEventListener('mfa-garmin-saved',()=>void active?.updateGarmin?.());
 addEventListener('online',refreshVisibleTraining);
+addEventListener('online',resumeGarmin);
 setInterval(refreshVisibleTraining,30000);
 
 function toggleMotion(){

@@ -144,6 +144,7 @@
   font-size: .75rem;
 }
 .ac-badge[data-connected] { color: var(--color-positive); }
+.ac-badge[data-attention] { color: var(--color-warning); }
 .ac-badge[data-connected]::before {
   content: '';
   width: 6px;
@@ -153,6 +154,30 @@
 }
 .ac-actions:has(button:not([hidden])) { margin-top: 14px; }
 .ac-actions .text-button { text-decoration: underline; text-underline-offset: 3px; }
+.ac-garmin .ac-sync-state {
+  border-top: 1px solid var(--color-border);
+  margin-top: 12px;
+  padding-top: 10px;
+}
+.ac-sync-state p { margin: 0; }
+#garmin-sync-message { color: var(--color-text); font-size: 1rem; }
+#garmin-last-check {
+  margin-top: 4px;
+  color: var(--color-muted);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+#garmin-last-check time { display: inline-block; }
+#garmin-latest:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ac-garmin .ac-actions button { min-height: 44px; }
+#garmin-key-status:empty { display: none; }
 
 .ac-disclosure summary {
   list-style: none;

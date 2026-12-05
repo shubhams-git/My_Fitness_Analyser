@@ -3,7 +3,7 @@
 F24 extends the existing owner namespace to invited password registration and
 Supabase OAuth. Auth confirms the invited email and Postgres claims the
 invitation for that Auth UUID. Hosted Garmin sync verifies and encrypts a
-credential per owner, then opens it only for that owner's explicit sync.
+credential per owner, then opens it for that member's automatic checks and manual retries.
 The app uses the existing RLS and private object namespace.
 [F24 implementation and rollout](features/F24_PRIVATE_MEMBER_ONBOARDING.md).
 

@@ -115,7 +115,8 @@ test('live-mode onboarding and sync only look up the authenticated member creden
   const api={config:{...config,owner},user:{id:owner},json:async(path)=>{
     reads.push(path);
     if(path.includes('fitness_garmin_credentials'))return stored;
-    if(path.endsWith('claim_fitness_sync'))return 'lease';
+    if(path.endsWith('claim_garmin_check'))return {claimId:'lease',job:{}};
+    if(path.endsWith('finish_garmin_check'))return true;
     return [];
   }};
   const libraryState={activities:{}};
@@ -130,7 +131,7 @@ test('live-mode onboarding and sync only look up the authenticated member creden
   };
   assert.equal((await run('training')).statusCode,428);
   assert.equal((await run('sync','POST')).statusCode,409);
-  assert.ok(reads.every(path=>path.includes('owner_id=eq.'+second)));
+  assert.ok(reads.filter(path=>path.includes('fitness_garmin_credentials')).every(path=>path.includes('owner_id=eq.'+second)));
   stored=[{envelope:sealGarminKey(garminKey,second,masterKey)}];
   t.mock.method(globalThis,'fetch',async(url,options)=>{
     providerRequests.push(url);
@@ -143,10 +144,10 @@ test('live-mode onboarding and sync only look up the authenticated member creden
   });
   const synced=await run('sync','POST');
   assert.equal(synced.statusCode,200);
-  assert.equal(JSON.parse(synced.body).complete,true);
+  assert.ok(JSON.parse(synced.body).lastSuccessAt);
   assert.ok(!synced.body.includes(garminKey));
   assert.ok(providerRequests.every(url=>url.startsWith('https://personal.connectapi.garmin.com/')));
-  assert.equal(reads.at(-1),'/rest/v1/rpc/release_fitness_sync');
+  assert.equal(reads.at(-1),'/rest/v1/rpc/finish_garmin_check');
 });
 
 test('database claims only verified invited emails and isolates encrypted credentials by member',async()=>{

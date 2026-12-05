@@ -26,12 +26,15 @@ export class SupabaseApi {
     this.fetcher=fetcher;
     this.retryReads=retryReads;
   }
-  async request(path,{method='GET',body,headers={}}={}){
+  async request(path,{method='GET',body,headers={},signal}={}){
     const options={method,redirect:'error',headers:{
       apikey:this.config.key,...(this.token?{Authorization:`Bearer ${this.token}`}:{}),
       ...(body!==undefined?{'Content-Type':'application/json'}:{}),...headers
     },...(body!==undefined?{body:typeof body==='string'||body instanceof Uint8Array?body:JSON.stringify(body)}:{})};
-    const send=timeout=>this.fetcher(this.config.url+path,{...options,signal:AbortSignal.timeout(timeout)});
+    const send=ms=>{
+      const timeout=AbortSignal.timeout(ms);
+      return this.fetcher(this.config.url+path,{...options,signal:signal?AbortSignal.any([signal,timeout]):timeout});
+    };
     const retry=this.retryReads&&method==='GET';
     try{
       if(retry){
@@ -87,37 +90,38 @@ export class CloudLibrary extends LocalLibrary {
     if(!response.ok)throw new CloudError(503,'This setting could not be saved. Please retry.');
   }
   async import(bytes,...args){if(decodeActivity(bytes).date<'2026-07-01')throw new CloudError(400,'This app currently keeps activity history from July 2026 onwards.');return super.import(bytes,...args);}
-  async storeOriginals(originals){
-    for(const [hash,original]of Object.entries(originals)){
-      if(typeof original!=='string')continue;
+  async storeOriginals(originals,{signal}={}){
+    await parallelRead(Object.entries(originals),async ([hash,original])=>{
+      if(typeof original!=='string')return;
       const bytes=Buffer.from(original,'base64');
       if(createHash('sha256').update(bytes).digest('hex')!==hash)throw new CloudError(400,'An original file hash did not match.');
       const key=`${this.owner}/originals/${hash}.fit`,path='/storage/v1/object/fitness-private/'+key;
-      const upload=await this.api.request(path,{method:'POST',body:bytes,headers:{'Content-Type':'application/octet-stream','x-upsert':'false'}})
+      const upload=await this.api.request(path,{method:'POST',body:bytes,headers:{'Content-Type':'application/octet-stream','x-upsert':'false'},signal})
         .catch(()=>{throw new CloudError(503,'Private file storage did not respond while saving a FIT recording. Try syncing again.');});
       if(!upload.ok){
-        const existing=await this.api.request(path);
+        const existing=await this.api.request(path,{signal});
         if(!existing.ok||createHash('sha256').update(Buffer.from(await existing.arrayBuffer())).digest('hex')!==hash)
           throw new CloudError(503,'An original file could not be saved.');
       }
       originals[hash]={key};
-    }
+    });
   }
-  async garminSnapshot(){
-    return await this.api.json('/rest/v1/rpc/garmin_sync_snapshot',{method:'POST',body:{}})
+  async garminSnapshot({signal}={}){
+    return await this.api.json('/rest/v1/rpc/garmin_sync_snapshot',{method:'POST',body:{},signal})
       .catch(()=>{throw new CloudError(503,'The saved Garmin activity index could not be read. Try syncing again.');})
       ??{revision:0,state:emptyLibrary()};
   }
   async mutateGarmin(fn,initialSnapshot){
+    const signal=AbortSignal.timeout(95000);
     const changes=(before,after)=>Object.fromEntries(Object.entries(after).filter(([key,value])=>before[key]!==value));
     const removed=(before,after)=>Object.keys(before).filter(key=>!Object.hasOwn(after,key));
     for(let attempt=0;attempt<4;attempt++){
-      const {revision,state}=attempt===0&&initialSnapshot?initialSnapshot:await this.garminSnapshot();
+      const {revision,state}=attempt===0&&initialSnapshot?initialSnapshot:await this.garminSnapshot({signal});
       const data={...state,activities:{...state.activities},feedback:{...state.feedback},originals:{...state.originals}};
       const result=await fn(data);
       const originals=changes(state.originals,data.originals);
-      await this.storeOriginals(originals);
-      const response=await this.api.request('/rest/v1/rpc/commit_garmin_sync_batch',{method:'POST',body:{
+      await this.storeOriginals(originals,{signal});
+      const response=await this.api.request('/rest/v1/rpc/commit_garmin_sync_batch',{method:'POST',signal,body:{
         expected_revision:revision,
         changed_activities:changes(state.activities,data.activities),removed_activities:removed(state.activities,data.activities),
         changed_feedback:changes(state.feedback,data.feedback),removed_feedback:removed(state.feedback,data.feedback),

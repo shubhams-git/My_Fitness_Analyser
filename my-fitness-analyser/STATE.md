@@ -1,7 +1,25 @@
 # Current state
 
-Updated: 30 November 2026 (Australia/Sydney)
-Production increment: Hosted Garmin sync reliability
+Updated: 5 December 2026 (Australia/Sydney)
+
+## 5 December 2026 · Automatic Garmin checks
+
+The signed-in app starts a Garmin check for a linked account and refreshes
+Training and Sessions after committed batches. Account shows the last successful
+check and a manual retry. Supabase holds per-member progress, a lease and
+the next eligible check time. Transient Garmin errors retry inside their
+deadline. Activity ingestion and recovery run in separate steps.
+
+Applied `20261205100000_garmin_sync_checkpoint.sql` and promoted Vercel
+deployment `dpl_Dx8fxJs7EDQMe5qN7m5f84KKCvD8`. The production Account assets
+serve the automatic check and an unsigned sync request returns HTTP 401.
+All 190 tests passed. Phone-sized Chromium verified the automatic Sessions
+refresh and Account retry using synthetic responses. A read against the official
+Garmin activity list succeeded with the configured key.
+
+Next action is to observe the first signed-in production check on the owner's
+physical iPhone.
+See [Garmin sync](features/F04-garmin-local-sync.md#automatic-hosted-checks-5-december-2026).
 
 ## 3 December 2026 · Training Ergo in production
 
