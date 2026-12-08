@@ -178,3 +178,19 @@ first usable pace. Missing, implausible and stopped samples hold the previous
 usable value. If the speed stream is unavailable, use summary pace or derive
 pace from the recorded distance and time. Show N/A when there is no evidence
 for a pace. Source readings remain intact.
+
+## Satellite Story and race finish
+
+9 December 2026. Version satellite-replay-v10 restores MapTiler satellite
+imagery to the Story. It renders native tiles at portrait resolution, uses a
+closer chase and waits for visible tile detail before encoding. The existing
+portrait type, 30 fps and speed choices stay in place. Required attribution
+sits beneath the metrics. The Story requires the configured high-detail
+provider. Available photographic detail varies by location.
+
+Run replays recognize a sharp terminal slowdown from a sustained run
+into walking or stopped samples. A long timestamp gap can strengthen that
+evidence. The shortened replay holds the last running pace and uses time and
+distance up to that fix. A subsequent running block keeps an earlier break
+in the recording. Walking activities and source recordings stay intact.
+The runner's wake uses red, orange and gold.

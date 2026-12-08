@@ -68,6 +68,29 @@ test('summary pace or recorded distance supplies pace when the speed stream is a
   assert.equal(replayMetrics(replayModel(stationary).sample(30)).pace,'N/A');
   assert.equal(replayMetrics(replayModel(stationary).sample(30)).moving,'0:00');
 });
+test('a race replay ends at the last running fix before medal collection',()=>{
+  const run=Array.from({length:41},(_,t)=>fix(t,145+t/30000,{speed:1000/314}));
+  const walk=Array.from({length:18},(_,i)=>fix(41+i,run.at(-1).lon+(i+1)/100000,{
+    speed:1000/(i===17?1190:i===13?303:840),distance:121+i
+  }));
+  const model=replayModel([...run,...walk],{sport:'Run',moving:57,distance:138});
+  const finish=replayShot(model,model.duration,false);
+  assert.equal(model.trimmed,true);
+  assert.equal(model.end,40);
+  assert.equal(finish.sample.row,run.at(-1));
+  assert.equal(replayMetrics(finish.sample).pace,'5:14');
+  assert.equal(replayMetrics(finish.sample).moving,'0:40');
+  assert.deepEqual(finish.effect.coordinate,model.route.points.at(-1).coordinate);
+});
+
+test('a terminal timestamp gap can mark the finish, but a resumed run and a walk are preserved',()=>{
+  const run=Array.from({length:41},(_,t)=>fix(t,145+t/30000,{speed:3}));
+  const post=[fix(80,145.002,{speed:1,distance:125})];
+  assert.equal(replayModel([...run,...post],{sport:'Run'}).end,40);
+  const resumed=Array.from({length:19},(_,i)=>fix(81+i,145.002+i/30000,{speed:3}));
+  assert.equal(replayModel([...run,...post,...resumed],{sport:'Run'}).end,99);
+  assert.equal(replayModel([...run,...post],{sport:'Walk'}).end,80);
+});
 test('camera uses the shortest direction across north',()=>{
   assert.equal(angleDelta(359,1),2);assert.equal(angleDelta(1,359),-2);assert.ok(Math.abs(bearing([0,0],[1,0])-90)<.001);
 });

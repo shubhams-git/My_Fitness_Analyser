@@ -1,5 +1,11 @@
 # Decision register
 
+D65 — Restore satellite detail and end the replay at the run finish, 9 December
+2026. Supersedes D64's route-only export. Keep the portrait typography, render
+MapTiler satellite tiles with visible attribution, and wait for full tile
+detail before recording each frame. Cut a clear terminal walking or stopped
+tail from the replay and Story without modifying the stored activity.
+
 D64 — Render credit-free Stories from the recorded route, 9 December 2026.
 Use original cartography in the downloaded video because the satellite
 providers require visible attribution. Keep the live satellite replay with

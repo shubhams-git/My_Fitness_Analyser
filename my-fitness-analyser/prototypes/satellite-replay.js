@@ -11,7 +11,7 @@ export function satelliteStyle(mapTilerBrowserKey){return {version:8,name:'Field
 },layers:[{id:'earth',type:'raster',source:'satellite',paint:{'raster-fade-duration':250,'raster-saturation':-.08}}],sky:{'sky-color':'#477ba5','horizon-color':'#c7d9df','fog-color':'#c7d9df','sky-horizon-blend':.65,'horizon-fog-blend':.65,'fog-ground-blend':.12}};}
 
 const eoxCredit='<a href="https://cloudless.eox.at" target="_blank" rel="noopener noreferrer">EOxCloudless</a> by EOX IT Services GmbH · Contains modified Copernicus Sentinel data 2024 · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>';
-const MAPTILER_LOGO='https://api.maptiler.com/resources/logo.svg';
+export const MAPTILER_LOGO='https://api.maptiler.com/resources/logo.svg';
 const mapTilerCredit=`<a class="satellite-provider-logo" href="https://www.maptiler.com/" target="_blank" rel="noopener noreferrer"><img src="${MAPTILER_LOGO}" alt="MapTiler"></a><a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener noreferrer">© MapTiler</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>`;
 
 export function createReplayMap(Map,container,model,key,options={}){
@@ -104,7 +104,7 @@ export function openSatelliteReplay({activity,mapTilerBrowserKey,opener,reduced=
     try{
       const {recordReplayStory}=await import(`./replay-export.js?v=${REPLAY_VERSION}`);
       job.signal.throwIfAborted();
-      const blob=await recordReplayStory({activity,model,flight,speed,signal:job.signal,onProgress:percent=>{
+      const blob=await recordReplayStory({activity,model,flight,speed,mapTilerBrowserKey,container:dialog,signal:job.signal,onProgress:percent=>{
         exportStatus.textContent=percent===100?'Finishing your MP4…':`Rendering your Story… ${percent}%`;
       }});
       if(dead)return;

@@ -58,13 +58,14 @@ Use native scroll; sections remain reachable by links and keyboard. A deliberate
 route-length-aware satellite replay takes 20–24.5 seconds at 1× and opens
 through Replay route. The camera begins overhead, swings through a wide
 orbit, descends into a close chase and pulls back to the complete route. A
-violet-to-amber lightning wake follows the runner. The route lights up behind
+red-to-gold lightning wake follows the runner. The route lights up behind
 the runner, including in the overview inset. Playback skips confirmed stops
-and preserves GPS gaps. The moving clock uses Garmin's moving total when
-available, and pace holds the latest usable reading. Pause, restart, timeline
+and preserves GPS gaps. A clear terminal shift to walking ends the run replay
+at the last running fix. The moving clock uses the retained run interval
+when the replay is trimmed, and pace holds the latest usable reading. Pause, restart, timeline
 inspection and 1×, 2× and 4× speed remain explicit. Download Story renders the
-recorded route as original portrait cartography in a 1080 × 1920 silent MP4.
-Title and metrics sit inside the Story's safe area. Live satellite imagery
+recorded route over detailed satellite imagery in a 1080 × 1920 silent MP4.
+Title and metrics sit inside the Story's safe area. Satellite imagery
 carries source credits. Normal street-map and chart inspection keep a stable
 camera.
 

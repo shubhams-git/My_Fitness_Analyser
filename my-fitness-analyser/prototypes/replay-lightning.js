@@ -31,14 +31,14 @@ function drawWake(ctx,wake,seconds,energy){
   if(wake.length<2)return;
   const head=wake[0],tail=wake.at(-1);
   const glow=ctx.createLinearGradient(tail.x,tail.y,head.x,head.y);
-  glow.addColorStop(0,'#6a78ff00');
-  glow.addColorStop(.22,'#858cff');
-  glow.addColorStop(.58,'#ff5370');
+  glow.addColorStop(0,'#b5261000');
+  glow.addColorStop(.22,'#db3a20');
+  glow.addColorStop(.58,'#ff6a24');
   glow.addColorStop(1,'#ffc467');
   const core=ctx.createLinearGradient(tail.x,tail.y,head.x,head.y);
-  core.addColorStop(0,'#7688ff00');
-  core.addColorStop(.32,'#b1a7ff');
-  core.addColorStop(.64,'#ffab78');
+  core.addColorStop(0,'#fc421500');
+  core.addColorStop(.32,'#ff652b');
+  core.addColorStop(.64,'#ffb64d');
   core.addColorStop(1,'#fff6dc');
   ctx.lineCap='round';
   ctx.lineJoin='round';
@@ -69,7 +69,7 @@ function drawWake(ctx,wake,seconds,energy){
     ctx.lineTo(x+dx*14-dy*spread,y+dy*14+dx*spread);
     ctx.globalAlpha=Math.sin(Math.PI*cycle)*energy*.85;
     ctx.lineWidth=1.45;
-    ctx.strokeStyle=cycle>.58?'#b7b8ff':i%2?'#ff8d79':'#ffe3a0';
+    ctx.strokeStyle=cycle>.58?'#ff6238':i%2?'#ffad56':'#ffe3a0';
     ctx.stroke();
   }
 }

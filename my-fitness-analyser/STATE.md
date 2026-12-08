@@ -2,23 +2,25 @@
 
 Updated: 9 December 2026 (Australia/Sydney)
 
-## 9 December 2026 · Run replay and portrait Stories
+## 9 December 2026 · Satellite Stories and race finish
 
-The live satellite replay opens overhead, rotates into a closer chase and
-tracks the runner with a multicolour wake. The pace readout carries its last
-usable value through gaps and the finish. The clock shows moving time. The
-1×, 2× and 4× control applies to replay and the next download.
+Run replay and Story stop at the last running fix when a clear terminal
+slowdown indicates a walk or stop. Pace, moving time and distance reflect
+the retained run. The source data stays intact. A regression fixture holds
+5:14/km through a terminal slowdown to 14:00/km and 19:50/km.
 
-Download Story renders original route graphics in a credit-free portrait MP4
-on the device. Chromium exported a synthetic 8K at 1× with satellite requests
-blocked and at 4× with fixture imagery. FFprobe verified 1080 × 1920 H.264 at
-30 fps. The finish held 5:28/km and 44:05 of moving time while the recording
-included 35 seconds stopped. Phone, landscape and desktop viewport checks
-covered controls, keyboard speed selection and download. All 192 automated
-tests and the foundation check passed. The update is local.
+Download Story renders the recorded route over detailed MapTiler satellite
+imagery in a 1080 × 1920 H.264 MP4 at 30 fps. It waits for imagery before
+encoding, uses a close chase and retains the portrait typography. The
+lightning wake uses red, orange and gold. The 1×, 2× and 4× control applies
+to playback and the next export.
 
-Next action is to verify one recorded run and Story download in physical
-iPhone Safari before production rollout. See [F16](features/F16_SATELLITE_REPLAY.md#portrait-story-and-moving-time).
+All 194 tests and the foundation check passed. Chromium downloaded the
+synthetic 8K Story over real satellite imagery with tile requests up to
+zoom 18. FFprobe verified the portrait resolution, codec and frame rate.
+
+Next action is to verify one recorded race and Story download in physical
+iPhone Safari. See [F16](features/F16_SATELLITE_REPLAY.md#satellite-story-and-race-finish).
 
 ## 5 December 2026 · Automatic Garmin checks
 

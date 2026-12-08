@@ -1,6 +1,7 @@
 import { geographicRoute,routeFeatures } from './route-geometry.js';
+import { activityKind } from './activity-kind.js';
 
-export const REPLAY_VERSION='satellite-replay-v9';
+export const REPLAY_VERSION='satellite-replay-v10';
 export const REPLAY_SECONDS=22.7;
 const descentEnd=3.8, finishHold=1.6;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -51,6 +52,47 @@ const metresBetween=(a,b)=>111195*Math.hypot(
 );
 const paceFromSpeed=speed=>Number.isFinite(speed)&&speed>=1000/3600&&speed<=1000/90?1000/speed:null;
 const recordedPace=value=>Number.isFinite(value)&&value>=90&&value<=3600?value:null;
+
+// Look back from the recording end for a sustained change from running to
+// walking or standing. A later running block rules out an earlier break.
+function runFinish(records){
+  const end=records.length-1;
+  const walkingSpeed=1.75;
+  function speedAt(i){
+    const row=records[i],previous=records[i-1];
+    if(row.speed===0||paceFromSpeed(row.speed)!==null)return row.speed;
+    const elapsed=row.t-previous?.t,distance=row.distance-previous?.distance;
+    return elapsed>0&&elapsed<=8&&distance>=0&&Number.isFinite(previous?.distance)&&Number.isFinite(row.distance)
+      ?distance/elapsed:null;
+  }
+  let slowTime=0, firstSlow=null;
+  for(let i=end;i>0&&records[end].t-records[i].t<=180;i--){
+    const speed=speedAt(i),time=records[i].t;
+    if(speed!==null&&speed<=walkingSpeed){
+      slowTime+=Math.min(5,(records[i+1]?.t??time)-time);
+      firstSlow={speed,time};
+      continue;
+    }
+    if(speed===null||paceFromSpeed(speed)===null)continue;
+    const recent=[];
+    let lastRunningTime=time;
+    for(let j=i;j>0&&time-records[j].t<=25;j--){
+      if(lastRunningTime-records[j].t>6)break;
+      const value=speedAt(j);
+      if(value>walkingSpeed&&paceFromSpeed(value)!==null){
+        lastRunningTime=records[j].t;
+        recent.push({value,time:lastRunningTime});
+      }
+    }
+    if(recent.length<4||time-recent.at(-1).time<8)continue;
+    if(!firstSlow)return end;
+    const sorted=recent.map(row=>row.value).sort((a,b)=>a-b);
+    const baseline=sorted[Math.floor(sorted.length/2)];
+    if(firstSlow.speed<=baseline*.62&&(slowTime>=8||firstSlow.time-time>30||firstSlow.speed<=baseline*.4))return i;
+    return end;
+  }
+  return end;
+}
 
 // Keep uncertain gaps in the flyover. Only observed movement advances the clock,
 // and confirmed stops take no screen time.
@@ -111,11 +153,14 @@ function replayTimeline(records,pointAt,activity){
   return {timeAt,movingAt,paceAt:index=>paces[Math.max(0,index)]??null};
 }
 
-export function replayModel(records,activity={}){
+export function replayModel(sourceRecords,activity={}){
+  const finish=activityKind(activity)==='run'?runFinish(sourceRecords):sourceRecords.length-1;
+  const trimmed=finish<sourceRecords.length-1;
+  const records=trimmed?sourceRecords.slice(0,finish+1):sourceRecords;
   const route=geographicRoute(records),segmentAt=new Map(),pointAt=new Map(route.points.map(p=>[p.index,p]));
   route.segments.forEach((segment,index)=>segment.forEach(point=>segmentAt.set(point.index,index)));
   const end=records.at(-1)?.t??0;
-  const timeline=replayTimeline(records,pointAt,activity);
+  const timeline=replayTimeline(records,pointAt,trimmed?{distance:records.at(-1).distance}:activity);
   const completeTrail=routeFeatures(route);
   function sample(time){
     const index=atOrBefore(records,time,recordTime),row=records[index],point=pointAt.get(index),next=pointAt.get(index+1);
@@ -156,7 +201,7 @@ export function replayModel(records,activity={}){
     points.push(fix.coordinate);
     return points;
   }
-  return {route,completeTrail,end,duration:replayDuration(records),sample,coveredTrail,wake,lastFixAt,
+  return {route,completeTrail,end,trimmed,duration:replayDuration(records),sample,coveredTrail,wake,lastFixAt,
     timeAt:timeline.timeAt,available:end>0&&route.segments.length>0&&records.every(r=>Number.isFinite(r.t))&&records.every((r,i)=>!i||r.t>=records[i-1].t)};
 }
 export function replayPhase(seconds,end,duration=REPLAY_SECONDS){
@@ -213,14 +258,15 @@ export function replayFlight(model){
   const openingBearing=initialBearing-96,closingBearing=angleDelta(0,heading+22);
   function cameraAt(seconds,framing,{reduced=false,sharpImagery=true}={}){
     const {opening,closing,fit,chase}=framing;
-    if(reduced)return {...fit,pitch:0};
+  if(reduced)return {...fit,pitch:0};
     const approach=smooth(clamp((seconds-.58)/(descentEnd-.58),0,1));
     const turn=smooth(clamp(seconds/descentEnd,0,1));
     const index=clamp((seconds-descentEnd)*fps,0,count),start=Math.floor(index),u=index-start;
     const a=frames[start],b=frames[Math.min(count,start+1)],exit=replayPullback(seconds,model.duration);
     const followCenter=mixPoint(a.center,b.center,u);
     const followBearing=mix(a.bearing,b.bearing,u);
-    const chaseZoom=Math.min(sharpImagery?16.6:15.15,fit.zoom+(framing.chaseZoomOffset??3.05));
+    const chaseZoom=Math.min(sharpImagery?(framing.maxChaseZoom??16.6):15.15,
+      Math.max(framing.minChaseZoom??0,fit.zoom+(framing.chaseZoomOffset??3.05)));
     return {
       center:mixPoint(mixPoint(opening.center,followCenter,approach),closing.center,exit),
       bearing:mix(openingBearing,followBearing,turn)+angleDelta(followBearing,closingBearing)*exit,
