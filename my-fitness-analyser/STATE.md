@@ -1,6 +1,24 @@
 # Current state
 
-Updated: 5 December 2026 (Australia/Sydney)
+Updated: 9 December 2026 (Australia/Sydney)
+
+## 9 December 2026 · Run replay and portrait Stories
+
+The live satellite replay opens overhead, rotates into a closer chase and
+tracks the runner with a multicolour wake. The pace readout carries its last
+usable value through gaps and the finish. The clock shows moving time. The
+1×, 2× and 4× control applies to replay and the next download.
+
+Download Story renders original route graphics in a credit-free portrait MP4
+on the device. Chromium exported a synthetic 8K at 1× with satellite requests
+blocked and at 4× with fixture imagery. FFprobe verified 1080 × 1920 H.264 at
+30 fps. The finish held 5:28/km and 44:05 of moving time while the recording
+included 35 seconds stopped. Phone, landscape and desktop viewport checks
+covered controls, keyboard speed selection and download. All 192 automated
+tests and the foundation check passed. The update is local.
+
+Next action is to verify one recorded run and Story download in physical
+iPhone Safari before production rollout. See [F16](features/F16_SATELLITE_REPLAY.md#portrait-story-and-moving-time).
 
 ## 5 December 2026 · Automatic Garmin checks
 

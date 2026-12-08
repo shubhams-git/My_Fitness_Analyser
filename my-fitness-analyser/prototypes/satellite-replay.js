@@ -1,4 +1,4 @@
-import { REPLAY_VERSION,replayModel,replayPhase,replayFlight,replayMetrics,replayFraming,replayPullback } from './replay-model.js';
+import { REPLAY_VERSION,replayModel,replayFlight,replayMetrics,replayFraming,replayShot } from './replay-model.js';
 import { replayLightning } from './replay-lightning.js';
 import { loadMapLibrary } from './route-maps.js';
 
@@ -43,25 +43,13 @@ export function frameReplayMap(map,model,flight,footer,hud=0){
   return {fit:bounds(0),opening:bounds(flight.openingBearing),closing:bounds(flight.closingBearing),chase};
 }
 
-export function replayShot(model,clock,reduced){
-  const phase=reduced?{name:'inspection',time:clock/model.duration*model.end}:replayPhase(clock,model.end,model.duration);
-  const sample=model.sample(phase.time);
-  const following=phase.name==='following';
-  const exit=reduced?0:replayPullback(clock,model.duration);
-  const coordinate=following||phase.name==='finished'||reduced?sample.coordinate:model.route.points[0].coordinate;
-  const energy=following?Math.min(1,phase.followSeconds*2)*(1-exit):0;
-  const wake=energy>0?model.wake(phase.time,sample,model.end/model.duration*.75):[];
-  const covered=model.coveredTrail(phase.time);
-  return {phase,sample,exit,effect:{coordinate,covered,points:wake,seconds:clock,energy,overview:following?(1-exit)*Math.min(1,phase.followSeconds):0}};
-}
-
 export function openSatelliteReplay({activity,mapTilerBrowserKey,opener,reduced=false,onClose}){
-  const model=replayModel(activity.records);if(!model.available)return null;
+  const model=replayModel(activity.records,activity);if(!model.available)return null;
   const flight=replayFlight(model),abort=new AbortController();
-  let map,raf=0,generation=0,dead=false,ready=false,playing=false,clock=0,last=0,lastData=-1,lastPhase=null,framing,effect,loaded=false,terrainFailed=false,imageryFailed=false,imageryLoaded=false,useMapTiler=Boolean(mapTilerBrowserKey),resumeOnLoad=true,exportJob,storyUrl;
+  let map,raf=0,generation=0,dead=false,ready=false,playing=false,clock=0,last=0,rate=1,lastData=-1,lastPhase=null,framing,effect,loaded=false,terrainFailed=false,imageryFailed=false,imageryLoaded=false,useMapTiler=Boolean(mapTilerBrowserKey),resumeOnLoad=true,exportJob,storyUrl;
   const dialog=document.createElement('dialog');dialog.className='satellite-replay';dialog.setAttribute('aria-labelledby','satellite-title');dialog.dataset.phase='loading';
   const controlIcon=(path)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="${path}"/></svg>`;
-  dialog.innerHTML=`<div class="satellite-hud"><header class="satellite-header"><div><h2 id="satellite-title">${escape(activity.title)}</h2><p>Route replay <span>· Satellite</span></p></div><button type="button" class="satellite-close" aria-label="Close route replay">${controlIcon('m6 6 12 12M6 18 18 6')}</button></header><dl class="satellite-metrics"><div><dt>Pace <span>/km</span></dt><dd data-replay-metric="pace">—</dd></div><div><dt>Elevation <span>m</span></dt><dd data-replay-metric="elevation">—</dd></div><div><dt>Distance <span>km</span></dt><dd data-replay-metric="distance">—</dd></div></dl></div><div class="satellite-stage"><div class="satellite-canvas"></div><div class="satellite-shade" aria-hidden="true"></div><div class="satellite-message" role="status"><strong>Finding your start.</strong><span>Loading satellite imagery…</span><button type="button" data-replay-retry hidden>Retry imagery</button></div><span class="satellite-credit"><span data-imagery-credit></span> · Terrain <a href="https://mapterhorn.com/attribution/" target="_blank" rel="noopener noreferrer">© Mapterhorn &amp; sources</a></span></div><footer class="satellite-footer"><div class="satellite-position"><span data-replay-phase>Satellite overview</span><span><output data-replay-elapsed aria-live="off">0:00</output> elapsed</span></div><label class="sr-only" for="satellite-time">Replay position</label><input id="satellite-time" type="range" min="0" max="${model.duration}" step=".05" value="0" disabled><div class="satellite-controls"><button type="button" data-replay-restart disabled>${controlIcon('M3 10a9 9 0 1 1 1 8M3 4v6h6')}<span>Restart</span></button><button type="button" data-replay-play disabled>${controlIcon('m9 5 11 7-11 7V5Z')}<span>Loading…</span></button></div></footer>`;
+  dialog.innerHTML=`<div class="satellite-hud"><header class="satellite-header"><div><h2 id="satellite-title">${escape(activity.title)}</h2><p>Route replay <span>· Satellite</span></p></div><button type="button" class="satellite-close" aria-label="Close route replay">${controlIcon('m6 6 12 12M6 18 18 6')}</button></header><dl class="satellite-metrics"><div><dt>Pace <span>/km</span></dt><dd data-replay-metric="pace">—</dd></div><div><dt>Elevation <span>m</span></dt><dd data-replay-metric="elevation">—</dd></div><div><dt>Distance <span>km</span></dt><dd data-replay-metric="distance">—</dd></div></dl></div><div class="satellite-stage"><div class="satellite-canvas"></div><div class="satellite-shade" aria-hidden="true"></div><div class="satellite-message" role="status"><strong>Finding your start.</strong><span>Loading satellite imagery…</span><button type="button" data-replay-retry hidden>Retry imagery</button></div><span class="satellite-credit"><span data-imagery-credit></span> · Terrain <a href="https://mapterhorn.com/attribution/" target="_blank" rel="noopener noreferrer">© Mapterhorn &amp; sources</a></span></div><footer class="satellite-footer"><div class="satellite-position"><span data-replay-phase>Satellite overview</span><span><output data-replay-moving aria-live="off">0:00</output> moving</span></div><label class="sr-only" for="satellite-time">Replay position</label><input id="satellite-time" type="range" min="0" max="${model.duration}" step=".05" value="0" disabled><div class="satellite-controls"><button type="button" data-replay-restart disabled>${controlIcon('M3 10a9 9 0 1 1 1 8M3 4v6h6')}<span>Restart</span></button><button type="button" data-replay-play disabled>${controlIcon('m9 5 11 7-11 7V5Z')}<span>Loading…</span></button></div></footer>`;
   const pageScroll={x:window.scrollX,y:window.scrollY},bodyStyle={};
   for(const key of ['position','top','left','width','overflow'])bodyStyle[key]=document.body.style[key];
   Object.assign(document.body.style,{position:'fixed',top:`${-pageScroll.y}px`,left:`${-pageScroll.x}px`,width:'100%',overflow:'hidden'});
@@ -72,36 +60,51 @@ export function openSatelliteReplay({activity,mapTilerBrowserKey,opener,reduced=
   window.visualViewport?.addEventListener('scroll',viewport,{signal:abort.signal});
   window.addEventListener('resize',viewport,{signal:abort.signal});
   const $=s=>dialog.querySelector(s),play=$('[data-replay-play]'),slider=$('#satellite-time'),message=$('.satellite-message');
+  const controls=$('.satellite-controls');
+  const speedGroup=document.createElement('div');
+  speedGroup.className='satellite-speed';
+  speedGroup.setAttribute('role','group');
+  speedGroup.setAttribute('aria-label','Playback and Story speed');
+  for(const speed of [1,2,4]){
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent=`${speed}×`;
+    button.setAttribute('aria-label',`${speed} times speed`);
+    button.setAttribute('aria-pressed',String(speed===rate));
+    button.addEventListener('click',()=>{
+      rate=speed;
+      for(const option of speedGroup.children)option.setAttribute('aria-pressed',String(option===button));
+    },{signal:abort.signal});
+    speedGroup.append(button);
+  }
   const exportButton=document.createElement('button');
   exportButton.type='button';
-  exportButton.disabled=true;
+  exportButton.className='satellite-export';
   exportButton.innerHTML=`${controlIcon('M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4')}<span>Download Story</span>`;
+  controls.append(speedGroup,exportButton);
+  const exportFeedback=document.createElement('div');
+  exportFeedback.className='satellite-export-feedback';
+  const exportStatus=document.createElement('span');
+  exportStatus.setAttribute('role','status');
   const storyLink=document.createElement('a');
   storyLink.hidden=true;
-  storyLink.textContent='Save Story MP4';
-  $('.satellite-controls').append(exportButton,storyLink);
-  const exportStatus=document.createElement('p');
-  exportStatus.className='satellite-export-status';
-  exportStatus.setAttribute('role','status');
-  $('.satellite-footer').append(exportStatus);
+  storyLink.textContent='Save MP4';
+  exportFeedback.append(exportStatus,storyLink);
+  $('.satellite-footer').append(exportFeedback);
   exportButton.addEventListener('click',async()=>{
-    if(exportJob||!ready||dead)return;
+    if(exportJob||dead)return;
+    resumeOnLoad=false;
     pause();
-    const scene={
-      mapTilerBrowserKey:useMapTiler?mapTilerBrowserKey:null,
-      logoUrl:MAPTILER_LOGO,
-      terrain:map.getTerrain(),
-      chaseFitZoom:framing.fit.zoom
-    };
-    exportJob=new AbortController();
+    const speed=rate,job=new AbortController();
+    exportJob=job;
     exportButton.disabled=true;
     storyLink.hidden=true;
     if(storyUrl){URL.revokeObjectURL(storyUrl);storyUrl=null;}
     exportStatus.textContent='Preparing the 9:16 Story…';
     try{
       const {recordReplayStory}=await import(`./replay-export.js?v=${REPLAY_VERSION}`);
-      exportJob.signal.throwIfAborted();
-      const blob=await recordReplayStory({activity,model,flight,scene,container:dialog,signal:exportJob.signal,onProgress:percent=>{
+      job.signal.throwIfAborted();
+      const blob=await recordReplayStory({activity,model,flight,speed,signal:job.signal,onProgress:percent=>{
         exportStatus.textContent=percent===100?'Finishing your MP4…':`Rendering your Story… ${percent}%`;
       }});
       if(dead)return;
@@ -111,15 +114,14 @@ export function openSatelliteReplay({activity,mapTilerBrowserKey,opener,reduced=
       const renderedAt=new Date().toISOString().replace(/[-:]/g,'').slice(0,15);
       storyLink.download=`${title||'route'}-story-${renderedAt}.mp4`;
       storyLink.hidden=false;
-      exportButton.hidden=true;
-      exportStatus.textContent='Story ready · 1080 × 1920 MP4';
+      exportStatus.textContent='Story ready · 1080 × 1920';
       storyLink.focus({preventScroll:true});
       storyLink.click();
     }catch(error){
       if(!dead)exportStatus.textContent=error.message||'Could not create your Story. Try downloading again.';
     }finally{
       exportJob=null;
-      exportButton.disabled=!ready;
+      exportButton.disabled=false;
     }
   },{signal:abort.signal});
   const lightning=document.createElement('canvas');
@@ -131,8 +133,16 @@ export function openSatelliteReplay({activity,mapTilerBrowserKey,opener,reduced=
   const showCredits=()=>{$('[data-imagery-credit]').innerHTML=useMapTiler?mapTilerCredit:eoxCredit;};
   showCredits();
   const setPlaying=value=>{playing=value;play.querySelector('span').textContent=value?'Pause':clock>=model.duration?'Play again':'Play';play.querySelector('path').setAttribute('d',value?'M9 5v14M15 5v14':'m9 5 11 7-11 7V5Z');};
-  function pause(){setPlaying(false);cancelAnimationFrame(raf);last=0;}
+  function pause(){if(ready)setPlaying(false);cancelAnimationFrame(raf);last=0;}
   function frame(){framing=frameReplayMap(map,model,flight,$('.satellite-credit').offsetHeight);}
+  function showMetrics(sample,phase){
+    const metrics=replayMetrics(sample);
+    for(const key of ['pace','elevation','distance'])$('[data-replay-metric="'+key+'"]').textContent=metrics[key];
+    $('[data-replay-moving]').textContent=metrics.moving;
+    slider.value=clock;
+    slider.setAttribute('aria-valuetext',`${metrics.moving} moving time, ${phase}`);
+  }
+  showMetrics(model.sample(model.timeAt(0)),'overview');
   function draw(seek=false){
     if(!ready||dead)return;
     const shot=replayShot(model,clock,reduced),{phase,sample,exit}=shot;
@@ -142,10 +152,7 @@ export function openSatelliteReplay({activity,mapTilerBrowserKey,opener,reduced=
 
     if(seek||Math.abs(clock-lastData)>=.09||phase.name!==lastPhase||clock===model.duration){
       lastData=clock;lastPhase=phase.name;
-      const metrics=replayMetrics(sample.row);
-      for(const [key,value]of Object.entries(metrics)){const out=$(`[data-replay-metric="${key}"]`);if(out)out.textContent=value;}
-      $('[data-replay-elapsed]').textContent=metrics.elapsed;
-      slider.value=clock;slider.setAttribute('aria-valuetext',`${metrics.elapsed} recorded time; ${phase.name}`);
+      showMetrics(sample,phase.name);
     }
     dialog.dataset.phase=phase.name;
     const label=phase.name==='inspection'?'Motion off · inspect with the timeline'
@@ -161,13 +168,13 @@ export function openSatelliteReplay({activity,mapTilerBrowserKey,opener,reduced=
     const elapsed=last?(now-last)/1000:0;
     last=now;
     // Let a busy device slow the replay briefly instead of skipping the camera ahead.
-    clock=Math.min(model.duration,clock+Math.min(elapsed,.08));
+    clock=Math.min(model.duration,clock+Math.min(elapsed,.08)*rate);
     draw();
     if(clock>=model.duration){pause();return;}
     raf=requestAnimationFrame(tick);
   }
   function start(){if(!ready||reduced||dead||document.hidden)return;if(clock>=model.duration){clock=0;draw(true);}setPlaying(true);last=0;raf=requestAnimationFrame(tick);}
-  function fail(){if(dead)return;pause();ready=false;imageryFailed=true;dialog.dataset.phase='error';message.hidden=false;message.querySelector('strong').textContent='Satellite imagery unavailable.';message.querySelector('span').textContent='Check your connection, retry, or close to return to your street map.';$('[data-replay-retry]').hidden=false;play.disabled=true;slider.disabled=true;exportButton.disabled=true;$('[data-replay-restart]').disabled=true;}
+  function fail(){if(dead)return;pause();ready=false;imageryFailed=true;dialog.dataset.phase='error';message.hidden=false;message.querySelector('strong').textContent='Satellite imagery unavailable.';message.querySelector('span').textContent='Check your connection, retry, or close to return to your street map.';$('[data-replay-retry]').hidden=false;play.disabled=true;slider.disabled=true;$('[data-replay-restart]').disabled=true;}
   function destroy(){if(dead)return;dead=true;pause();clearTimeout(timeout);exportJob?.abort();if(storyUrl)URL.revokeObjectURL(storyUrl);abort.abort();resize.disconnect();map?.remove();dialog.remove();document.documentElement.classList.remove('replay-open');Object.assign(document.body.style,bodyStyle);window.scrollTo({left:pageScroll.x,top:pageScroll.y,behavior:'instant'});onClose?.();if(opener?.isConnected)opener.focus({preventScroll:true});}
   $('.satellite-close').addEventListener('click',()=>dialog.close(),{signal:abort.signal});dialog.addEventListener('close',destroy,{signal:abort.signal});
   play.addEventListener('click',()=>playing?pause():start(),{signal:abort.signal});
@@ -185,7 +192,7 @@ export function openSatelliteReplay({activity,mapTilerBrowserKey,opener,reduced=
     dialog.dataset.phase='loading';message.hidden=false;
     message.querySelector('strong').textContent='Finding your start.';
     message.querySelector('span').textContent='Loading satellite imagery…';
-    $('[data-replay-retry]').hidden=true;play.disabled=true;slider.disabled=true;exportButton.disabled=true;
+    $('[data-replay-retry]').hidden=true;play.disabled=true;slider.disabled=true;
     $('[data-replay-restart]').disabled=true;play.querySelector('span').textContent='Loading…';
     timeout=setTimeout(imageryUnavailable,25000);
     void create();
@@ -224,7 +231,7 @@ export function openSatelliteReplay({activity,mapTilerBrowserKey,opener,reduced=
       if(!terrainFailed)map.setTerrain({source:'terrain',exaggeration:1});
     });
     map.on('sourcedata',e=>{if(attempt===generation&&e.sourceId==='satellite'&&e.tile?.state==='loaded')imageryLoaded=true;});
-    map.on('idle',()=>{if(dead||attempt!==generation||ready||imageryFailed||!imageryLoaded||!loaded||!map.isSourceLoaded('satellite'))return;clearTimeout(timeout);ready=true;message.hidden=true;play.disabled=reduced;slider.disabled=false;exportButton.disabled=Boolean(exportJob);$('[data-replay-restart]').disabled=reduced;setPlaying(false);draw(true);if(!reduced&&resumeOnLoad)start();});
+    map.on('idle',()=>{if(dead||attempt!==generation||ready||imageryFailed||!imageryLoaded||!loaded||!map.isSourceLoaded('satellite'))return;clearTimeout(timeout);ready=true;message.hidden=true;play.disabled=reduced;slider.disabled=false;$('[data-replay-restart]').disabled=reduced;setPlaying(false);draw(true);if(!reduced&&resumeOnLoad)start();});
     map.on('error',e=>{if(dead||attempt!==generation)return;if(e.sourceId==='terrain'){if(!terrainFailed){terrainFailed=true;map.setTerrain(null);$('.satellite-canvas').setAttribute('aria-description','Terrain unavailable; satellite imagery is shown on a flat surface.');}return;}if(e.sourceId==='satellite'||!ready)queueMicrotask(()=>{if(attempt===generation)imageryUnavailable();});});
     map.on('webglcontextlost',fail);
   }).catch(()=>{if(attempt===generation)fail();});}

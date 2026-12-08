@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {satelliteStyle,replayShot} from '../prototypes/satellite-replay.js';
-import {replayModel,replayPhase,replayFlight,replayDuration,travelProgress,replayFraming,replayPullback,replayMetrics,angleDelta,bearing,REPLAY_SECONDS} from '../prototypes/replay-model.js';
+import {satelliteStyle} from '../prototypes/satellite-replay.js';
+import {replayModel,replayPhase,replayFlight,replayDuration,travelProgress,replayFraming,replayPullback,replayShot,replayMetrics,angleDelta,bearing,REPLAY_SECONDS} from '../prototypes/replay-model.js';
 const fix=(t,lon=145+t/10000,extra={})=>({t,lat:-37.8,lon,distance:t*3,speed:3,elevation:27,...extra});
-test('cinematic sequence orbits, descends, traverses elapsed time, then finishes exactly',()=>{
+test('cinematic sequence orbits, descends, traverses the run, then finishes exactly',()=>{
   assert.equal(replayPhase(.5,1000).name,'overview');assert.equal(replayPhase(2,1000).name,'descent');assert.equal(replayPhase(3.8,1000).time,0);
   const finish=REPLAY_SECONDS-1.6;
   assert.ok(Math.abs(replayPhase((3.8+finish)/2,1000).time-500)<.001);assert.equal(replayPhase(REPLAY_SECONDS,1000).time,1000);assert.equal(replayPhase(100,1000).name,'finished');
@@ -29,9 +29,44 @@ test('GPS motion interpolates only adjacent real fixes; metrics remain recorded 
 test('late GPS acquisition and missing measurements are not invented',()=>{
   const model=replayModel([fix(0,null,{lat:null}),fix(10),fix(11)]);
   assert.equal(model.sample(5).gap,true);assert.equal(model.sample(10).gap,false);
-  assert.deepEqual(replayMetrics({t:12,speed:null,distance:null,elevation:null}),{pace:'—',elevation:'—',distance:'—',elapsed:'0:12'});
-  assert.equal(replayMetrics(fix(10)).elevation,'27');assert.equal(replayMetrics(fix(10,145,{speed:0})).pace,'—');
+  assert.deepEqual(replayMetrics({row:null,pace:null,moving:0}),{pace:'N/A',elevation:'—',distance:'—',moving:'0:00'});
+  assert.equal(replayMetrics(model.sample(10)).elevation,'27');
+  assert.equal(replayMetrics(model.sample(5)).pace,'5:33');
   assert.equal(replayModel([fix(0)]).available,false);assert.equal(replayModel([fix(2),fix(1)]).available,false);
+});
+test('the race keeps initial and last valid pace, and stopped recording time never counts as moving',()=>{
+  const rows=[
+    fix(0,145,{speed:null,distance:0}),
+    fix(1,145.00003,{speed:1000/345,distance:3}),
+    fix(2,null,{lat:null,speed:null,distance:6}),
+    fix(3,145.00009,{speed:48,distance:9}),
+    fix(5,145.00015,{speed:1000/328,distance:15}),
+    fix(6,145.00015,{speed:0,distance:15}),
+    fix(36,145.00015,{speed:0,distance:15})
+  ];
+  const model=replayModel(rows,{moving:5.2,distance:15});
+  const initial=replayMetrics(replayShot(model,0,false).sample);
+  assert.equal(initial.pace,'5:45');
+  assert.equal(initial.moving,'0:00');
+  assert.equal(replayMetrics(model.sample(2)).pace,'5:45');
+  assert.equal(replayMetrics(model.sample(3)).pace,'5:45');
+  assert.ok(model.timeAt(.99)<6);
+  assert.equal(model.sample(20).moving,5.2);
+  const finish=replayMetrics(replayShot(model,model.duration,false).sample);
+  assert.equal(finish.pace,'5:28');
+  assert.equal(finish.moving,'0:05');
+  assert.equal(finish.distance,'0.01');
+  assert.deepEqual(rows.at(-1),fix(36,145.00015,{speed:0,distance:15}));
+});
+
+test('summary pace or recorded distance supplies pace when the speed stream is absent',()=>{
+  const rows=[fix(0,145,{speed:null}),fix(10,145.0003,{speed:null})];
+  assert.equal(replayMetrics(replayModel(rows).sample(0)).pace,'5:33');
+  assert.equal(replayMetrics(replayModel(rows,{moving:9,distance:30}).sample(10)).pace,'5:00');
+  assert.equal(replayMetrics(replayModel(rows,{displayedPace:319}).sample(10)).pace,'5:19');
+  const stationary=[fix(0,145,{speed:null,distance:0}),fix(30,145,{speed:null,distance:0})];
+  assert.equal(replayMetrics(replayModel(stationary).sample(30)).pace,'N/A');
+  assert.equal(replayMetrics(replayModel(stationary).sample(30)).moving,'0:00');
 });
 test('camera uses the shortest direction across north',()=>{
   assert.equal(angleDelta(359,1),2);assert.equal(angleDelta(1,359),-2);assert.ok(Math.abs(bearing([0,0],[1,0])-90)<.001);
@@ -76,14 +111,14 @@ test('flight pans into the start, turns smoothly at a sharp corner, and settles 
   chase:{top:60}
  };
  const camera=t=>flight.cameraAt(t,framing);
- assert.equal(camera(0).pitch,12);
+ assert.equal(camera(0).pitch,0);
  assert.notEqual(camera(1).bearing,camera(0).bearing);
+ assert.ok(Math.abs(angleDelta(camera(0).bearing,camera(3.8).bearing))>=90);
  assert.deepEqual(camera(3.8).center,model.route.points[0].coordinate);
- assert.equal(camera(6).zoom,15.4);
- assert.equal(flight.cameraAt(6,framing,{sharpImagery:false}).zoom,14.7);
- const portraitExport={...framing,fit:{...fit,zoom:12},chaseFitZoom:fit.zoom};
- assert.equal(flight.cameraAt(6,portraitExport).zoom,camera(6).zoom);
- assert.equal(flight.cameraAt(6,portraitExport,{sharpImagery:false}).zoom,14.7);
+ assert.equal(camera(6).zoom,16.05);
+ assert.equal(flight.cameraAt(6,framing,{sharpImagery:false}).zoom,15.15);
+ const portraitExport={...framing,fit:{...fit,zoom:12},chaseZoomOffset:2.8};
+ assert.equal(flight.cameraAt(6,portraitExport).zoom,14.8);
  assert.ok(Math.abs(angleDelta(camera(6).bearing,camera(15).bearing))>30);
  for(let t=4;t<16;t+=.025){
   assert.ok(Math.abs(angleDelta(camera(t).bearing,camera(t+.025).bearing))<=.626);

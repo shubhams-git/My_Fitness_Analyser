@@ -155,3 +155,26 @@ video provision. EOxCloudless and terrain retain their own credits when used.
 
 - [MapTiler Cloud terms and limited video provision](https://www.maptiler.com/terms/cloud/)
 - [MapTiler attribution guidance for videos](https://docs.maptiler.com/guides/map-design/attribution/add-attribution/)
+
+## Portrait Story and moving time
+
+9 December 2026. Version satellite-replay-v9 starts overhead, rotates about
+96° while descending, follows the runner more closely and pulls back to the
+complete route. The live replay retains credited satellite imagery and uses
+a violet-to-amber lightning wake. The 1×, 2× and 4× selector applies to live
+playback and the next export.
+
+Download Story uses an original rendering of the recorded GPS route with
+portrait framing, a scale grid, a chase inset and an unobstructed final
+route. The title, date, distance, pace and moving time sit inside the Story
+safe area. The silent 1080 × 1920 H.264 MP4 runs at 30 fps with a settled
+finish at every speed. Export works independently of satellite tile loading
+and uses no third-party imagery, terrain, logos or attribution text.
+
+The moving clock distributes the Garmin moving total over intervals with
+observed movement, or uses the observed intervals when the moving summary is
+absent. Playback skips confirmed stops and preserves gaps. Opening pace is the
+first usable pace. Missing, implausible and stopped samples hold the previous
+usable value. If the speed stream is unavailable, use summary pace or derive
+pace from the recorded distance and time. Show N/A when there is no evidence
+for a pace. Source readings remain intact.

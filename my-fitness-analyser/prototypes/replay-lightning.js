@@ -1,7 +1,7 @@
 const MAX_WAKE_PIXELS=106;
 const COVERED_COLOR='#ff9c63';
 
-function tracePath(path,lines,project){
+export function tracePath(path,lines,project){
   for(const line of lines){
     let started=false;
     for(const coordinate of line){
@@ -31,19 +31,21 @@ function drawWake(ctx,wake,seconds,energy){
   if(wake.length<2)return;
   const head=wake[0],tail=wake.at(-1);
   const glow=ctx.createLinearGradient(tail.x,tail.y,head.x,head.y);
-  glow.addColorStop(0,'#ff360400');
-  glow.addColorStop(.56,'#ff463b');
-  glow.addColorStop(1,'#ffb249');
+  glow.addColorStop(0,'#6a78ff00');
+  glow.addColorStop(.22,'#858cff');
+  glow.addColorStop(.58,'#ff5370');
+  glow.addColorStop(1,'#ffc467');
   const core=ctx.createLinearGradient(tail.x,tail.y,head.x,head.y);
-  core.addColorStop(0,'#ff623600');
-  core.addColorStop(.6,'#ffcb63');
-  core.addColorStop(1,'#fff6cc');
+  core.addColorStop(0,'#7688ff00');
+  core.addColorStop(.32,'#b1a7ff');
+  core.addColorStop(.64,'#ffab78');
+  core.addColorStop(1,'#fff6dc');
   ctx.lineCap='round';
   ctx.lineJoin='round';
   ctx.beginPath();
   ctx.moveTo(head.x,head.y);
   for(const p of wake.slice(1))ctx.lineTo(p.x,p.y);
-  for(const [color,width,alpha] of [[glow,14,.3],[glow,7,.8],[core,2.6,1]]){
+  for(const [color,width,alpha] of [[glow,20,.16],[glow,9,.5],[glow,4.8,.85],[core,2.2,1]]){
     ctx.strokeStyle=color;
     ctx.lineWidth=width;
     ctx.globalAlpha=alpha*energy;
@@ -51,8 +53,8 @@ function drawWake(ctx,wake,seconds,energy){
   }
 
   // Branches travel back from the runner and fade out without a hard flash.
-  for(let i=0;i<3;i++){
-    const cycle=(seconds*2+i/3)%1, distance=7+cycle*65;
+  for(let i=0;i<4;i++){
+    const cycle=(seconds*1.7+i/4)%1, distance=7+cycle*83;
     const next=wake.findIndex(p=>p.distance>=distance);
     if(next<1)continue;
     const a=wake[next-1],b=wake[next];
@@ -67,7 +69,7 @@ function drawWake(ctx,wake,seconds,energy){
     ctx.lineTo(x+dx*14-dy*spread,y+dy*14+dx*spread);
     ctx.globalAlpha=Math.sin(Math.PI*cycle)*energy*.85;
     ctx.lineWidth=1.45;
-    ctx.strokeStyle=i===1?'#ff7955':'#ffe3a0';
+    ctx.strokeStyle=cycle>.58?'#b7b8ff':i%2?'#ff8d79':'#ffe3a0';
     ctx.stroke();
   }
 }
@@ -112,23 +114,13 @@ function routeOverview(route){
   };
 }
 
-export function replayLightning(canvas,route,scale=Math.min(window.devicePixelRatio||1,1.5)){
-  const ctx=canvas.getContext('2d');
+export function replayEffects(route){
   const drawOverview=routeOverview(route);
-  return function paint(map,{points=[],covered=[],coordinate,seconds=0,energy=0,overview=0}={},insetBottom=14){
-    if(!ctx)return;
-    const width=canvas.clientWidth,height=canvas.clientHeight;
-    const pixelsWide=Math.round(width*scale),pixelsHigh=Math.round(height*scale);
-    if(canvas.width!==pixelsWide||canvas.height!==pixelsHigh){
-      canvas.width=pixelsWide;
-      canvas.height=pixelsHigh;
-    }
-    ctx.setTransform(scale,0,0,scale,0,0);
-    ctx.clearRect(0,0,width,height);
+  return function paint(ctx,project,width,height,{points=[],covered=[],coordinate,seconds=0,energy=0,overview=0}={},insetBottom=14){
     if(covered.length){
       ctx.beginPath();
       tracePath(ctx,covered,point=>{
-        const {x,y}=map.project(point);
+        const {x,y}=project(point);
         // A point behind the camera is projected outside this guard band.
         return Math.abs(x-width/2)>=width*1.49||Math.abs(y-height/2)>=height*1.49?[NaN,NaN]:[x,y];
       });
@@ -141,12 +133,12 @@ export function replayLightning(canvas,route,scale=Math.min(window.devicePixelRa
     if(overview>0)drawOverview(ctx,width,height,insetBottom,overview,coordinate,covered);
     if(!coordinate)return;
 
-    const head=map.project(coordinate);
+    const head=project(coordinate);
     if(!Number.isFinite(head.x)||!Number.isFinite(head.y))return;
     const warmth=energy*(.5+.5*Math.sin(seconds*2.2));
     const rim=`hsl(${19+24*warmth} 100% 64%)`;
     if(energy>0){
-      const projected=points.map(p=>map.project(p));
+      const projected=points.map(project);
       if(projected.length>1&&projected.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y))){
         drawWake(ctx,visibleWake(projected),seconds,energy);
       }
@@ -165,5 +157,21 @@ export function replayLightning(canvas,route,scale=Math.min(window.devicePixelRa
       ctx.fillStyle=color;
       ctx.fill();
     }
+  };
+}
+
+export function replayLightning(canvas,route,scale=Math.min(window.devicePixelRatio||1,1.5)){
+  const ctx=canvas.getContext('2d'),paint=replayEffects(route);
+  return (map,effect,insetBottom)=>{
+    if(!ctx)return;
+    const width=canvas.clientWidth,height=canvas.clientHeight;
+    const pixelsWide=Math.round(width*scale),pixelsHigh=Math.round(height*scale);
+    if(canvas.width!==pixelsWide||canvas.height!==pixelsHigh){
+      canvas.width=pixelsWide;
+      canvas.height=pixelsHigh;
+    }
+    ctx.setTransform(scale,0,0,scale,0,0);
+    ctx.clearRect(0,0,width,height);
+    paint(ctx,coordinate=>map.project(coordinate),width,height,effect,insetBottom);
   };
 }

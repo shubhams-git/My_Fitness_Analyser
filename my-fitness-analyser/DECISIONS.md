@@ -1,5 +1,11 @@
 # Decision register
 
+D64 — Render credit-free Stories from the recorded route, 9 December 2026.
+Use original cartography in the downloaded video because the satellite
+providers require visible attribution. Keep the live satellite replay with
+its source credits. Use the same camera choreography, pace, moving time and
+speed in both views. See [F16](features/F16_SATELLITE_REPLAY.md#portrait-story-and-moving-time).
+
 ## 3 December 2026 · Training Ergo admission
 
 Training prefers Ergo on the Bedrock route once the member accepts the updated

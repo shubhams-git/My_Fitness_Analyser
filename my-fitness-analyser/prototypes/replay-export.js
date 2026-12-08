@@ -1,181 +1,231 @@
-import { loadMapLibrary } from './route-maps.js';
-import { replayMetrics } from './replay-model.js';
-import { replayLightning } from './replay-lightning.js';
-import { addReplayRoute,createReplayMap,frameReplayMap,replayShot } from './satellite-replay.js';
+import { replayMetrics,replayShot } from './replay-model.js';
+import { replayEffects,tracePath } from './replay-lightning.js';
+import { routeMarkers } from './route-geometry.js';
 
 const width=540,height=960,scale=2,fps=30,bitrate=9_000_000;
-const eoxCredit=[
-  'EOxCloudless · cloudless.eox.at · EOX IT Services GmbH',
-  'Contains modified Copernicus Sentinel data 2024',
-  'CC BY-NC-SA 4.0 · creativecommons.org/licenses/by-nc-sa/4.0'
-];
-const mapTilerCredit=['© MapTiler · maptiler.com/copyright','© OpenStreetMap contributors · openstreetmap.org/copyright'];
+const frame={x:270,y:443,halfWidth:216,halfHeight:203};
+const display='"Barlow Condensed", system-ui, sans-serif';
+const body='Manrope, sans-serif';
+const ink='#f2f7fc', muted='#b8c2ce', accent='#ffae89';
+const radians=Math.PI/180;
+const zoomScale=zoom=>512*2**zoom/360;
 
-async function loadStoryLogo(logoUrl,signal){
-  const response=await fetch(logoUrl,{credentials:'omit',signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])});
-  if(!response.ok)throw new Error('Map credits could not load. Try downloading again.');
-  const url=URL.createObjectURL(await response.blob());
-  try{
-    const logo=new Image();
-    logo.src=url;
-    await logo.decode();
-    return logo;
-  }finally{
-    URL.revokeObjectURL(url);
+function storyProjection(route,flight){
+  const [[west,south],[east,north]]=route.bounds;
+  const center=[(west+east)/2,(south+north)/2],aspect=Math.cos(center[1]*radians);
+  const rotated=(coordinate,origin,cos,sin)=>{
+    const x=(coordinate[0]-origin[0])*aspect,y=origin[1]-coordinate[1];
+    return [x*cos+y*sin,y*cos-x*sin];
+  };
+  const fit=bearing=>{
+    const cos=Math.cos(bearing*radians),sin=Math.sin(bearing*radians);
+    let extentX=0,extentY=0;
+    for(const {coordinate}of route.points){
+      const [x,y]=rotated(coordinate,center,cos,sin);
+      extentX=Math.max(extentX,Math.abs(x));
+      extentY=Math.max(extentY,Math.abs(y));
+    }
+    const pixelsPerDegree=Math.min(frame.halfWidth/extentX,frame.halfHeight/extentY);
+    return {center,bearing,zoom:Math.min(15,Math.log2(pixelsPerDegree*360/512))};
+  };
+  const framing={fit:fit(0),opening:fit(flight.openingBearing),closing:fit(flight.closingBearing),
+    chase:{top:0},chaseZoomOffset:2.8};
+  return {framing,project(camera){
+    const cos=Math.cos(camera.bearing*radians),sin=Math.sin(camera.bearing*radians);
+    const pitch=camera.pitch*radians,pixels=zoomScale(camera.zoom);
+    const tilt=Math.sin(pitch)/640,vertical=Math.cos(pitch);
+    return coordinate=>{
+      const [x,y]=rotated(coordinate,camera.center,cos,sin);
+      const depth=1-y*pixels*tilt;
+      if(depth<.14)return [NaN,NaN];
+      return [frame.x+x*pixels/depth,frame.y+y*pixels*vertical/depth];
+    };
+  },aspect,center};
+}
+
+function drawGrid(ctx,view,camera,project){
+  const {aspect,center,framing}=view;
+  const base=10**Math.round(Math.log10(68/zoomScale(framing.fit.zoom)));
+  const reach=1400/zoomScale(camera.zoom);
+  for(const [step,opacity] of [[base,.14],[base/5,.08*Math.min(1,camera.pitch/38)]]){
+    if(opacity<=0)continue;
+    const [cx,cy]=camera.center;
+    const dx=step/aspect,rx=reach/aspect;
+    const firstX=Math.ceil((cx-rx-center[0])/dx),lastX=Math.floor((cx+rx-center[0])/dx);
+    const firstY=Math.ceil((cy-reach-center[1])/step),lastY=Math.floor((cy+reach-center[1])/step);
+    // Stop the grid at the near plane so none of its lines flip over the camera.
+    function line(a,b){
+      let previous=false;
+      for(let i=0;i<=8;i++){
+        const [x,y]=project([a[0]+(b[0]-a[0])*i/8,a[1]+(b[1]-a[1])*i/8]);
+        if(!Number.isFinite(x)){previous=false;continue;}
+        if(previous)ctx.lineTo(x,y);
+        else ctx.moveTo(x,y);
+        previous=true;
+      }
+    }
+    ctx.beginPath();
+    for(let i=firstX;i<=lastX;i++){
+      const x=center[0]+i*dx;
+      line([x,cy-reach],[x,cy+reach]);
+    }
+    for(let i=firstY;i<=lastY;i++){
+      const y=center[1]+i*step;
+      line([cx-rx,y],[cx+rx,y]);
+    }
+    ctx.strokeStyle=`rgb(142 176 206 / ${opacity})`;
+    ctx.lineWidth=.7;
+    ctx.stroke();
   }
 }
 
-function storyPainter(canvas,activity,logo,terrain){
+function titleLines(ctx,title,maxWidth){
+  const lines=[''];
+  for(const word of title.trim().split(/\s+/)){
+    const last=lines.length-1,candidate=lines[last]?`${lines[last]} ${word}`:word;
+    if(!lines[last]||ctx.measureText(candidate).width<=maxWidth){
+      lines[last]=candidate;
+    }else if(last===0){
+      lines.push(word);
+    }else{
+      let short=lines[last];
+      while(short&&ctx.measureText(`${short}…`).width>maxWidth)short=short.slice(0,-1);
+      lines[last]=`${short.trimEnd()}…`;
+      break;
+    }
+  }
+  return lines;
+}
+
+function storyPainter(canvas,activity,model,flight){
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx)throw new Error('This browser could not prepare the Story canvas.');
   ctx.scale(scale,scale);
+  const paintEffects=replayEffects(model.route);
+  const view=storyProjection(model.route,flight);
+  const route=model.completeTrail.features.map(feature=>feature.geometry.coordinates);
+  const markers=routeMarkers(model.route).slice(0,2);
+  const atmosphere=ctx.createRadialGradient(309,447,20,286,468,520);
+  atmosphere.addColorStop(0,'#20394c');
+  atmosphere.addColorStop(.49,'#10202e');
+  atmosphere.addColorStop(1,'#080e16');
   const shade=ctx.createLinearGradient(0,0,0,height);
-  for(const [position,color] of [[0,'#080e16'],[.19,'#080e16d9'],[.31,'#080e1600'],
-    [.64,'#080e1600'],[.8,'#080e16e8'],[1,'#080e16']])shade.addColorStop(position,color);
-  const display='Barlow Condensed, system-ui, sans-serif';
-  function text(value,x,y,font,color,maxWidth=width-72){
+  for(const [at,color] of [[0,'#080e16'],[.21,'#080e16fa'],[.32,'#080e1600'],
+    [.60,'#080e1600'],[.73,'#080e16fa'],[1,'#080e16']])shade.addColorStop(at,color);
+  const margin=42,maxWidth=width-margin*2;
+  const titleFont=`italic 700 58px ${display}`;
+  ctx.font=titleFont;
+  const lines=titleLines(ctx,activity.title,maxWidth);
+  const date=new Date(`${activity.date}T00:00:00Z`);
+  const dateLabel=Number.isFinite(date.getTime())?new Intl.DateTimeFormat('en-AU',{
+    day:'numeric',month:'short',year:'numeric',timeZone:'UTC'
+  }).format(date):'';
+
+  function text(value,x,y,font,color,limit=maxWidth){
     ctx.fillStyle=color;
     ctx.font=font;
-    ctx.fillText(value,x,y,maxWidth);
+    ctx.fillText(value,x,y,limit);
   }
-  const credits=[...(logo?mapTilerCredit:eoxCredit)];
-  if(terrain)credits.push('Terrain © Mapterhorn & sources · mapterhorn.com/attribution');
-  return (map,lightning,shot)=>{
-    ctx.fillStyle='#080e16';
+
+  return (seconds,shot)=>{
+    const camera=flight.cameraAt(seconds,view.framing);
+    const project=view.project(camera);
+    ctx.fillStyle=atmosphere;
     ctx.fillRect(0,0,width,height);
-    ctx.drawImage(map.getCanvas(),0,0,width,height);
-    ctx.drawImage(lightning,0,0,width,height);
+    drawGrid(ctx,view,camera,project);
+
+    ctx.lineJoin='round';
+    ctx.lineCap='round';
+    ctx.beginPath();
+    tracePath(ctx,route,coordinate=>{
+      const [x,y]=project(coordinate);
+      return Math.abs(x-frame.x)<width*1.49&&Math.abs(y-frame.y)<height*1.49?[x,y]:[NaN,NaN];
+    });
+    for(const [lineWidth,color] of [[10,'#090e17b5'],[3,'#91aabb']]){
+      ctx.lineWidth=lineWidth;
+      ctx.strokeStyle=color;
+      ctx.stroke();
+    }
+    paintEffects(ctx,coordinate=>{
+      const [x,y]=project(coordinate);
+      return {x,y};
+    },width,height,shot.effect,288);
+
+    ctx.save();
+    for(const [i,marker] of markers.entries()){
+      const opacity=i===0?1-Math.min(1,seconds/1.5):shot.exit;
+      if(opacity<=0)continue;
+      const [x,y]=project(marker.coordinate);
+      if(!Number.isFinite(x))continue;
+      ctx.globalAlpha=opacity;
+      ctx.fillStyle='#101b27';
+      ctx.strokeStyle=i===0?ink:accent;
+      ctx.lineWidth=1.5;
+      ctx.beginPath();
+      ctx.arc(x,y,6,0,2*Math.PI);
+      ctx.fill();
+      ctx.stroke();
+      text(i===0?'Start':'Finish',x+12,y+5,`700 13px ${body}`,ink,44);
+    }
+    ctx.restore();
+
     ctx.fillStyle=shade;
     ctx.fillRect(0,0,width,height);
-    text(activity.title,36,207,`700 51px ${display}`,'#fff8ef');
-    ctx.fillStyle='#ff9c63';
-    ctx.fillRect(36,225,40,2);
-    const metrics=replayMetrics(shot.sample.row);
-    const stats=[['DISTANCE · KM',metrics.distance],['PACE · /KM',metrics.pace],['ELAPSED',metrics.elapsed]];
-    for(const [index,[label,value]] of stats.entries()){
-      const x=36+index*164;
-      text(label,x,718,'700 13px Manrope, sans-serif','#f4c7ad');
-      text(value,x,757,`700 38px ${display}`,'#fff8ef',148);
+    for(const [i,line] of lines.entries())text(line,margin,168+i*51,titleFont,ink);
+    if(dateLabel)text(dateLabel,margin,199+(lines.length-1)*51,`600 15px ${body}`,muted);
+
+    const metrics=replayMetrics(shot.sample);
+    const finished=shot.phase.name==='finished';
+    const totalDistance=Number.isFinite(activity.distance)&&activity.distance>0?activity.distance:null;
+    const distance=finished&&totalDistance!==null?(totalDistance/1000).toFixed(2):metrics.distance;
+    const progress=finished?1:totalDistance===null?0:Math.min(1,Math.max(0,(shot.sample.row?.distance??0)/totalDistance));
+    ctx.fillStyle='#526675';
+    ctx.fillRect(margin,688,maxWidth,1);
+    if(progress>0){
+      ctx.fillStyle=accent;
+      ctx.fillRect(margin,687,maxWidth*progress,2);
     }
-    if(logo){
-      ctx.fillStyle='#f2f7fc';
-      ctx.fillRect(width-108,778,72,23);
-      ctx.drawImage(logo,width-105,780,66,19);
+    const columns=[['DISTANCE · KM',distance,ink],['PACE · /KM',metrics.pace,accent],['MOVING TIME',metrics.moving,ink]];
+    for(const [index,[label,value,color]] of columns.entries()){
+      const x=margin+index*156;
+      ctx.letterSpacing='1px';
+      text(label,x,718,`800 12px ${body}`,muted,140);
+      ctx.letterSpacing='0px';
+      text(value,x,775,`700 54px ${display}`,color,140);
     }
-    credits.forEach((line,index)=>text(line,36,788+index*13,'500 11px Manrope, sans-serif','#e8e5e0',logo?width-151:width-72));
   };
 }
 
-function waitForMap(map,model,terrain,signal){
-  return new Promise((resolve,reject)=>{
-    let loaded=false,imagery=false;
-    const timeout=setTimeout(()=>finish(new Error('Story imagery took too long to load. Try downloading again.')),24000);
-    const abort=()=>finish(signal.reason);
-    function finish(error){
-      clearTimeout(timeout);
-      signal.removeEventListener('abort',abort);
-      map.off('load',load);
-      map.off('sourcedata',sourceData);
-      map.off('idle',idle);
-      if(error)reject(error);
-      else resolve();
-    }
-    function load(){
-      addReplayRoute(map,model);
-      map.setPaintProperty('earth','raster-fade-duration',0);
-      if(terrain)map.setTerrain(terrain);
-      loaded=true;
-    }
-    function sourceData(event){
-      if(event.sourceId==='satellite'&&event.tile?.state==='loaded')imagery=true;
-    }
-    function idle(){
-      if(loaded&&imagery&&map.areTilesLoaded())finish();
-    }
-    signal.addEventListener('abort',abort,{once:true});
-    map.on('load',load);
-    map.on('sourcedata',sourceData);
-    map.on('idle',idle);
-  });
-}
-
-function waitForTiles(map,signal){
-  if(map.areTilesLoaded())return;
-  return new Promise((resolve,reject)=>{
-    const timeout=setTimeout(()=>finish(new Error('Full-detail map tiles took too long to load. Try downloading again.')),15000);
-    const abort=()=>finish(signal.reason);
-    const idle=()=>finish();
-    function finish(error){
-      clearTimeout(timeout);
-      signal.removeEventListener('abort',abort);
-      map.off('idle',idle);
-      if(error)reject(error);
-      else resolve();
-    }
-    signal.addEventListener('abort',abort,{once:true});
-    map.on('idle',idle);
-  });
-}
-
-export async function recordReplayStory({activity,model,flight,scene,container,signal:parentSignal,onProgress}){
-  if(!scene)throw new Error('Refresh this page to open the latest replay, then try downloading again.');
-  const graphics=new AbortController();
-  const signal=AbortSignal.any([parentSignal,graphics.signal]);
-  const {mapTilerBrowserKey,logoUrl,terrain,chaseFitZoom}=scene;
-  const sharpImagery=Boolean(mapTilerBrowserKey);
+export async function recordReplayStory({activity,model,flight,speed=1,signal,onProgress}){
   const canvas=document.createElement('canvas');
   canvas.width=width*scale;
   canvas.height=height*scale;
-  const [{Map},{Output,Mp4OutputFormat,BufferTarget,CanvasSource,canEncodeVideo}]=await Promise.all([
-    loadMapLibrary(),import('/assets/vendor/mediabunny.min.mjs')
+  const [{Output,Mp4OutputFormat,BufferTarget,CanvasSource,canEncodeVideo}]=await Promise.all([
+    import('/assets/vendor/mediabunny.min.mjs'),
+    document.fonts.load(`italic 700 58px ${display}`),
+    document.fonts.load(`700 54px ${display}`),
+    document.fonts.load(`800 12px ${body}`)
   ]);
   if(!await canEncodeVideo('avc',{width:canvas.width,height:canvas.height,bitrate})){
     throw new Error('MP4 export needs H.264 encoding support. Try this in current Safari or Chrome.');
   }
-  const logo=sharpImagery?await loadStoryLogo(logoUrl,signal):null;
   signal.throwIfAborted();
-  const stage=document.createElement('div'),host=document.createElement('div'),lightning=document.createElement('canvas');
-  stage.className='satellite-export-stage';
-  stage.setAttribute('aria-hidden','true');
-  host.className='satellite-canvas';
-  lightning.className='satellite-lightning';
-  stage.append(host,lightning);
-  container.append(stage);
-  let map,output;
+  const paint=storyPainter(canvas,activity,model,flight);
+  const target=new BufferTarget(),source=new CanvasSource(canvas,{codec:'avc',bitrate});
+  const output=new Output({format:new Mp4OutputFormat(),target});
+  output.addVideoTrack(source,{frameRate:fps});
   try{
-    map=createReplayMap(Map,host,model,mapTilerBrowserKey,{pixelRatio:scale,canvasContextAttributes:{preserveDrawingBuffer:true}});
-    map.on('webglcontextlost',()=>graphics.abort(new Error('The map lost its graphics connection. Try downloading again.')));
-    map.on('error',event=>{
-      if(event.sourceId==='satellite'||event.sourceId==='terrain'){
-        graphics.abort(new Error('A replay map tile could not load. Try downloading again.'));
-      }
-    });
-    const framing={...frameReplayMap(map,model,flight,226,210),chaseFitZoom};
-    map.jumpTo(flight.cameraAt(0,framing,{sharpImagery}));
-    await waitForMap(map,model,terrain,signal);
-    signal.throwIfAborted();
-    const paintLightning=replayLightning(lightning,model.route,scale),paintStory=storyPainter(canvas,activity,logo,terrain);
-    const target=new BufferTarget(),source=new CanvasSource(canvas,{codec:'avc',bitrate});
-    output=new Output({format:new Mp4OutputFormat(),target});
-    output.addVideoTrack(source,{frameRate:fps});
     await output.start();
-    const frames=Math.ceil(model.duration*fps);
+    // Keep the settled route and its final stats readable at every speed.
+    const frames=Math.ceil(((model.duration-.65)/speed+1.05)*fps);
     let percent=-1;
     for(let index=0;index<frames;index++){
       signal.throwIfAborted();
-      const seconds=index/fps;
+      const timestamp=index/fps,seconds=Math.min(timestamp*speed,model.duration);
       const next=Math.floor(index/frames*20)*5;
       if(next!==percent){percent=next;onProgress(percent);}
-      map.jumpTo(flight.cameraAt(seconds,framing,{sharpImagery}));
-      map.redraw();
-      signal.throwIfAborted();
-      await waitForTiles(map,signal);
-      signal.throwIfAborted();
-      const shot=replayShot(model,seconds,false);
-      paintLightning(map,shot.effect,274);
-      paintStory(map,lightning,shot);
-      await source.add(seconds,1/fps);
-      // Yield periodically so the progress and Close controls stay responsive.
+      paint(seconds,replayShot(model,seconds,false));
+      await source.add(timestamp,1/fps);
       if(index%4===0)await new Promise(resolve=>setTimeout(resolve,0));
     }
     onProgress(100);
@@ -184,8 +234,6 @@ export async function recordReplayStory({activity,model,flight,scene,container,s
     signal.throwIfAborted();
     return new Blob([target.buffer],{type:'video/mp4'});
   }finally{
-    map?.remove();
-    stage.remove();
-    if(output?.state==='started')await output.cancel();
+    if(output.state==='started')await output.cancel();
   }
 }
