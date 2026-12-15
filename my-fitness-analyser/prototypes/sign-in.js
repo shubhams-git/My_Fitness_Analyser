@@ -125,6 +125,7 @@ if(!redeeming)fetch('/api/private?route=auth-options',{cache:'no-store'}).then(a
   if(!response.ok)return;
   const options=await response.json();
   if(!options.memberAccounts)return;
+  if(!registering)document.querySelector('#sign-in-description').textContent='Sign in with your email or create an account.';
   availableProviders=options.providers||{};
   for(const control of providerButtons){
     control.hidden=!availableProviders[control.dataset.provider];

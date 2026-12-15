@@ -5,6 +5,10 @@ The owner liked the premium finish but requested a stronger active fitness
 identity. Refine one Field Notes application; Trackside remains historical.
 The latest athletic treatment awaits owner visual review.
 
+## Workout and navigation refinement · 16 December 2026
+
+The [product review](docs/IMPECCABLE_REVIEW_2026-12-16.md) informed the revised hierarchy. Navigation uses named destinations with consistent stroke icons, active underlines and a separate Account control. The workout date strip uses activity symbols and tabular dates. A single orange rule anchors the session title, mirroring the latest activity on Training. The exercise list shows targets, checked counts and recorded work. Reserve the raised surface for the selected schedule and active controls. Keep secondary actions quiet. A focused sheet protects set entry and keeps validation, draft state and the next step within reach. At enlarged sizes, wrap dates and controls as groups.
+
 ## Identity
 
 A premium training workspace. Carbon surfaces, condensed athletic typography,

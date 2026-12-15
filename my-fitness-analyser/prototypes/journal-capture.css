@@ -137,3 +137,9 @@
 .jr-v2 .jr-chart-heading .tr-window button{min-height:44px;font-size:.8125rem}
 #mass-review{overscroll-behavior:contain}
 @media(max-width:740px){.jr-v2 .jr-title{align-items:start;gap:14px}.jr-v2 .jr-entry-panel{position:static}.jr-v2 .jr-quick-actions{margin:0 0 4px}}
+
+.jr-v2 .jr-title .jr-planned {font-size:.875rem}
+.jr-v2 .jr-planned a {color:var(--color-accent);text-decoration:underline;text-underline-offset:3px}
+.jr-v2 .jr-workspace:has(.jr-entry-panel[hidden]) {grid-template-columns:minmax(0,1fr)}
+.jr-main.jr-v2 .jr-facts>div>span {font-size:.8125rem}
+.jr-v2 .jr-import-panel p {text-wrap:pretty}

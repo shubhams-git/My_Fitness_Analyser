@@ -1,5 +1,9 @@
 # Current state
 
+## 16 December 2026 · Workout interface review
+
+[Impeccable review](docs/IMPECCABLE_REVIEW_2026-12-16.md) covers entry, navigation, training, activity history, progress, journal, settings and the workout lifecycle. [F25](features/F25_WORKOUTS.md) now has a dedicated navigation tab, a compact agenda, explicit partial finishes, per-device draft locations and focus restoration. No storage migration or change to member records. The QA matrix includes WebKit and Chromium, small and large screens, and enlarged text.
+
 ## 16 December 2026 · Workouts
 
 [F25](features/F25_WORKOUTS.md) adds plan import and workout logging in Training and Sessions.
@@ -551,4 +555,4 @@ Work stays on master; no new branch for this increment.
 
 ## Next action
 
-Verify the first hosted workout save and reload in physical iPhone Safari.
+Verify a mid-workout interruption, save and reload on a signed-in physical iPhone in Safari.

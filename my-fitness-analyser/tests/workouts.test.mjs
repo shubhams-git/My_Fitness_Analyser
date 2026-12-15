@@ -4,7 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {readImport,setRows,validatePlan,applyWorkoutChange} from '../prototypes/workout-model.js';
+import {readImport,setRows,setProgress,validatePlan,applyWorkoutChange} from '../prototypes/workout-model.js';
 import {localWorkouts,cloudWorkouts} from '../cloud/workouts.mjs';
 import {privateHandler} from '../cloud/handler.mjs';
 import {CloudError} from '../cloud/supabase.mjs';
@@ -73,4 +73,18 @@ test('hosted workouts reject anonymous access before storage',async()=>{
   await privateHandler({method:'GET',url:'/api/private?route=workouts'},res,'workouts',
     {env:{VERCEL:'1'},configReader:()=>({}),auth:async()=>{throw new CloudError(401,'Sign in');}});
   assert.equal(res.statusCode,401);
+});
+
+test('planned, measured and completed sets stay distinct across a partial finish',()=>{
+  const partial={done:true,sets:{row:[
+    {load:'25',reps:'8',checked:false},
+    {load:'',reps:'',checked:true},
+    {load:'  ',reps:'',checked:false}
+  ]}};
+  const rows=setRows(partial,lift);
+  assert.deepEqual(setProgress(rows),{total:3,checked:1,entered:1});
+  assert.equal(rows[0].checked,false);
+  assert.deepEqual(setProgress(setRows({},lift)),{total:2,checked:0,entered:0});
+  const legacy={loads:{row:'20/25'},reps:{row:'9/8'},exerciseCompletion:{row:true}};
+  assert.deepEqual(setProgress(setRows(legacy,lift)),{total:2,checked:2,entered:2});
 });

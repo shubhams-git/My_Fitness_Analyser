@@ -61,6 +61,12 @@ export function readImport(raw,current){
   const logs={...incoming,...current};
   return {plan,logs,added:Object.keys(logs).length-Object.keys(current).length};
 }
+// An entered load does not imply completion, and a checked set may have no measurements.
+export const setProgress=rows=>({
+  total:rows.length,
+  checked:rows.filter(r=>r.checked).length,
+  entered:rows.filter(r=>String(r.load??'').trim()||String(r.reps??'').trim()).length
+});
 export function setRows(log,e){
   const id=e.exerciseId;
   const saved=log.sets?.[id]||[];

@@ -1,5 +1,9 @@
 # Decision register
 
+## 16 December 2026 · Navigation and workout completion
+
+Give scheduled Workouts a primary destination alongside Training, Sessions, Progress and Journal. Place Account beside the identity controls on phones. Keep imported activities and journal summaries separate. Show checked and measured sets independently. A member may end early after confirmation. Derive the partial label from existing set rows so old records keep their original meaning. Resume by stable session and exercise IDs inside the existing member-scoped device draft. Never add checks when copying values.
+
 ## 16 December 2026 · F25 workout records
 
 Use an authenticated workout snapshot outside canonical activities and Journal.

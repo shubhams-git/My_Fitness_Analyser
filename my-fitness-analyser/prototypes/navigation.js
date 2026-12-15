@@ -85,7 +85,7 @@ function updateMotion(){
 function setPage(view){
   const title=pages[view].title;
   document.title=title+' — My Fitness Analyser';
-  const current=view==='workouts'?'today':view==='activity'?'sessions':view;
+  const current=view==='activity'?'sessions':view;
   const previous=shell.querySelector('[aria-current]');
   const selected=shell.querySelector('[data-page="'+current+'"]');
   if(previous!==selected)previous?.removeAttribute('aria-current');

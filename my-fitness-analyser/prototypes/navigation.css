@@ -112,3 +112,46 @@ html.reduce-motion .session-dialog[open] { animation: none; }
   to { opacity: 1; transform: translateY(0); }
 }
 .training-app .workout-link{display:inline-flex;min-height:44px;gap:8px;align-items:center;color:var(--color-accent);font-weight:700}.workout-link svg{width:19px;height:19px}
+
+/* One destination for scheduled work, with account controls beside the identity. */
+.mfa-shell.tr-header { flex-wrap:wrap; gap:0 22px }
+.mfa-shell .tr-brand { margin-inline-end:auto; gap:9px }
+.mfa-shell .tr-brand span,.mfa-shell .tr-brand strong { font:750 .93rem/1.25 var(--font-display);letter-spacing:-.035em }
+.mfa-shell .tr-brand>svg { width:30px;height:30px }
+.mfa-shell.tr-header nav { gap:clamp(16px,2vw,32px); order:0; width:auto }
+.mfa-shell.tr-header [data-page] { display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;
+ color:var(--color-muted); font:650 .875rem/1.3 var(--font-display);text-decoration:none }
+.mfa-shell [data-page] svg { width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round }
+.mfa-shell.tr-header [data-page]:is([aria-current],:hover) {color:var(--color-accent)}
+.mfa-shell.tr-header .shell-account {border-bottom:2px solid transparent}
+.mfa-shell.tr-header .shell-account[aria-current] {border-color:currentColor}
+.mfa-shell #logout {min-width:44px;padding:0 10px}
+.mfa-shell #logout span { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%) }
+.mfa-shell #logout svg {width:20px;height:20px}
+.mfa-shell [data-page]:active {background:var(--color-raised)}
+.mfa-shell :focus-visible {outline:2px solid var(--color-heartRate);outline-offset:-2px}
+@media(max-width:1100px){
+ .mfa-shell.tr-header {column-gap:14px}
+ .mfa-shell nav svg {display:none}
+}
+@media(max-width:880px){
+ .mfa-shell.tr-header {padding:max(2px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));gap:0 10px}
+ .mfa-shell .tr-brand {gap:6px;flex-shrink:1}
+ .mfa-shell .tr-brand span{white-space:normal}
+ .mfa-shell .tr-brand span,.mfa-shell .tr-brand strong {font-size:.87rem}
+ .mfa-shell.tr-header nav {order:3;width:100%;display:flex;flex-wrap:wrap;gap:0}
+ .mfa-shell.tr-header nav svg {display:block}
+ .mfa-shell.tr-header nav a[data-page] {flex:1 0 3.65rem;flex-direction:column;gap:4px;padding:6px 0 7px;font-size:.75rem;overflow-wrap:anywhere}
+ .mfa-shell.tr-header .shell-account {font-size:.8125rem;gap:5px}
+ .mfa-shell #logout {background:none;border:none;padding:0}
+}
+@media(max-width:359px){
+ .mfa-shell.tr-header nav a[data-page]{flex-basis:3.5rem}
+ .mfa-shell .tr-brand span {white-space:normal;max-width:7em}
+ .mfa-shell.tr-header {padding-inline:8px;gap:0 4px}
+ .mfa-shell.tr-header nav {display:flex;justify-content:space-around;column-gap:5px}
+}
+.large-text .mfa-shell.tr-header nav {display:flex;flex-wrap:wrap;gap:0 16px;order:3;width:100%}
+.large-text .mfa-shell .tr-brand span {white-space:normal}
+.large-text .mfa-shell .tr-brand {flex-shrink:1}
+@media(max-height:480px){.mfa-shell.tr-header nav svg {display:none}}
