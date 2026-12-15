@@ -1,6 +1,13 @@
 # Current state
 
-Updated: 9 December 2026 (Australia/Sydney)
+## 16 December 2026 · Workouts
+
+[F25](features/F25_WORKOUTS.md) adds plan import and workout logging in Training and Sessions.
+Separate workout backups keep stable session IDs and training notes. Local browser QA
+covered import and save across reload in Chromium and WebKit. Hosted writes and
+physical Safari remain unverified. No personal plan was added to the repository.
+
+Updated: 16 December 2026 (Australia/Sydney)
 
 ## 9 December 2026 · Satellite Stories and race finish
 
@@ -544,4 +551,4 @@ Work stays on master; no new branch for this increment.
 
 ## Next action
 
-Verify the first invited member's Garmin sync after they connect their own key.
+Verify the first hosted workout save and reload in physical iPhone Safari.

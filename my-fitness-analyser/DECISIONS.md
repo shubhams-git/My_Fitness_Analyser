@@ -1,5 +1,13 @@
 # Decision register
 
+## 16 December 2026 · F25 workout records
+
+Use an authenticated workout snapshot outside canonical activities and Journal.
+Plan sessions are prescriptions. Recording a result must not create a duplicate
+of a watch activity or manual entry. Use the existing private member folder
+with immutable numbered JSON and reject stale saves. Provide a separate portable
+workout backup and local form drafts. Navigation stays inside Training.
+
 D65 — Restore satellite detail and end the replay at the run finish, 9 December
 2026. Supersedes D64's route-only export. Keep the portrait typography, render
 MapTiler satellite tiles with visible attribution, and wait for full tile

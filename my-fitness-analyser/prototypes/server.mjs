@@ -5,7 +5,8 @@ import { extname, resolve, relative, isAbsolute } from 'node:path';
 import { loadPrototypeData } from './data.mjs';
 import { LocalLibrary } from './library.mjs';
 import { GarminSync } from './garmin.mjs';
-import { privateHandler } from '../cloud/handler.mjs';
+import {localWorkouts} from '../cloud/workouts.mjs';
+import { privateHandler,readBody } from '../cloud/handler.mjs';
 import { trainingDataset,mergeTrainingActivities } from './training-data.mjs';
 import { GeminiReviews } from '../analysis/gemini.mjs';
 import { randomUUID } from 'node:crypto';
@@ -16,6 +17,7 @@ try{process.loadEnvFile(fileURLToPath(new URL('../.env',import.meta.url)));}catc
 const port=Number(process.env.PROTOTYPE_PORT||4173);
 const data=await loadPrototypeData();
 const library=new LocalLibrary(process.env.FITNESS_LIBRARY_DIR?pathToFileURL(resolve(process.env.FITNESS_LIBRARY_DIR)+'/'):new URL('../private-data/library/',import.meta.url));
+const workouts=localWorkouts(library.directory);
 const garmin=new GarminSync(library);
 const reviews=new GeminiReviews();
 const massPreviews=new Map();
@@ -28,6 +30,13 @@ const server=http.createServer(async(req,res)=>{
   if(!['127.0.0.1:'+port,'localhost:'+port].includes(req.headers.host)){res.writeHead(403);res.end('Local access only');return;}
   const pathname=new URL(req.url,`http://127.0.0.1:${port}`).pathname;
   const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
+  if(process.env.FITNESS_CLOUD_ENABLED!=='1'&&pathname==='/api/private'&&new URL(req.url,'http://localhost').searchParams.get('route')==='workouts'){
+    if(!['GET','POST'].includes(req.method)){json(405,{});return;}
+    if(req.method==='POST'&&req.headers.origin!=='http://'+req.headers.host){json(403,{error:'Open the local app.'});return;}
+    try{json(200,await workouts(req.method==='POST'?await readBody(req):null));}
+    catch(e){json(e.status||500,{error:e.status?e.message:'Could not access local workouts.'});}
+    return;
+  }
   if(pathname==='/api/private'){await privateHandler(req,res,new URL(req.url,'http://localhost').searchParams.get('route'));return;}
   if(pathname==='/api/auth/callback'){await privateHandler(req,res,'auth-callback');return;}
   if(process.env.FITNESS_CLOUD_ENABLED!=='1'&&pathname==='/api/journal'&&req.method==='GET'){try{const saved=await library.read();json(200,{...journalDataset(saved.mass,{window:['30','all'].includes(new URL(req.url,'http://localhost').searchParams.get('window'))?new URL(req.url,'http://localhost').searchParams.get('window'):'90'}),local:true});}catch{json(500,{error:'Your saved journal could not be read.'});}return;}

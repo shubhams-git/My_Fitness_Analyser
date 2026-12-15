@@ -2,6 +2,7 @@ import { logout,refreshView,resumeGarmin,signInPath,startGarminCheck,viewSnapsho
 
 const training=()=>import('./training.js').then(module=>module.mountTraining);
 const pages={
+  workouts:{title:'Workouts',styles:['workouts'],load:()=>import('./workouts.js').then(m=>m.mountWorkouts)},
   today:{title:'Training',styles:['coaching','training-focus','zones'],load:training},
   progress:{title:'Progress',styles:['training-focus','progress','activity-visuals','zones'],load:async()=>{
     const [mount,{mountProgress}]=await Promise.all([training(),import('./progress.js')]);
@@ -34,6 +35,7 @@ function readRoute(url){
   const params=url.searchParams;
   const requested=params.get('view');
   if(path==='/training'||path===''&&!params.has('activity')&&!params.has('scenario')){
+    if(requested==='workouts')return {view:'workouts',tag:'workouts',endpoint:'/api/private?route=workouts'};
     const view=['progress','sessions'].includes(requested)?requested:url.hash==='#progress'?'progress':'today';
     const window=params.get('window')==='all'?'all':'90';
     return {view,window,tag:'training',endpoint:'/api/training?window='+window+(view==='progress'?'':'&view='+view)};
@@ -83,7 +85,7 @@ function updateMotion(){
 function setPage(view){
   const title=pages[view].title;
   document.title=title+' — My Fitness Analyser';
-  const current=view==='activity'?'sessions':view;
+  const current=view==='workouts'?'today':view==='activity'?'sessions':view;
   const previous=shell.querySelector('[aria-current]');
   const selected=shell.querySelector('[data-page="'+current+'"]');
   if(previous!==selected)previous?.removeAttribute('aria-current');

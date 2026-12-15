@@ -89,7 +89,7 @@ const accountMarkup = `
     <h2>Backup & security</h2>
     <div class="ac-group-body">
       ${disclosure('Export your record', `
-        <p>Download your saved measurements, check-ins and original files. Restoring this backup requires a reviewed database import.</p>
+        <p>Download your saved measurements, check-ins and original files. Restoring this backup requires a reviewed database import. Your <a href="/training?view=workouts">workout plan and set logs</a> have a separate backup under Plan.</p>
         <a class="secondary-button" id="export-record" href="/api/export">Download private backup ${chevron}</a>
         <p id="export-status" role="status"></p>`)}
       ${disclosure('Change password', `

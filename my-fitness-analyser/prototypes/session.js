@@ -53,6 +53,7 @@ export function invalidateFor(url){
   if(pathname==='/api/garmin/sync'){invalidate(['training','activity','journal']);return;}
   if(route==='weigh-in'){invalidate(['journal']);return;}
   if(route==='strength-entry'||pathname==='/api/mass/commit'){invalidate(['journal','training']);return;}
+  if(route==='workouts'){invalidate(['workouts']);return;}
   if(route==='goals'){invalidate(['training','journal']);return;}
   if(route==='zones'){invalidate(['training','activity']);return;}
   invalidate(['training','activity']);
@@ -91,7 +92,7 @@ export function refreshView(url,tag,{force=false,priority='auto'}={}){
     snapshots.set(url,entry);
     if(snapshots.size>maxEntries)snapshots.delete(snapshots.keys().next().value);
     // Keep GPS streams and check-in notes in memory only.
-    if(owner&&session!==null&&tag!=='activity'){
+    if(owner&&session!==null&&tag!=='activity'&&tag!=='workouts'){
       try{
         const keys=Object.keys(sessionStorage).filter(key=>key.startsWith(prefix));
         const key=prefix+tag+':'+url;

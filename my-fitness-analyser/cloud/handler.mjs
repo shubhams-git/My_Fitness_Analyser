@@ -1,3 +1,4 @@
+import {cloudWorkouts} from './workouts.mjs';
 import {CloudGoals} from './goals.mjs';
 import { CloudZones } from './zones.mjs';
 import { randomUUID,createHash } from 'node:crypto';
@@ -50,6 +51,9 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     const api=await auth(request,response,config,{retryReads:route==='training',trainingSnapshot:lightTraining}),library=libraryFactory(api);
     authTime=Math.round(performance.now()-started);
     if(request.method==='POST')requireOrigin(request,config);
+    if(route==='workouts'&&['GET','POST'].includes(request.method)){
+      send(200,await cloudWorkouts(api,request.method==='POST'?await readBody(request):null));return;
+    }
     const credentials=config.memberAccounts?new GarminCredentials(api,env.GARMIN_CREDENTIAL_ENCRYPTION_KEY):null;
     if(credentials&&route==='garmin-connection'&&request.method==='POST'){
       const body=JSON.parse((await readBody(request,8192)).toString());
