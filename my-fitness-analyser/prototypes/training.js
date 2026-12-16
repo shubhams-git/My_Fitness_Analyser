@@ -1,5 +1,6 @@
+import {trainingHero} from './hybrid-view.js';
 import {goalMarkup} from './goals-view.js';
-import { privateJson,refreshView } from './session.js';
+import { privateJson,refreshView,observeGarmin } from './session.js';
 import { recordedTime } from './training-format.js';
 import { activityLabels } from './activity-kind.js';
 
@@ -17,10 +18,29 @@ const view=route.view;
 const params=new URLSearchParams(location.search);
 let data=initial,windowChoice=route.window,type=['run','other'].includes(params.get('type'))?params.get('type'):'all',shown=Math.max(12,Math.min(Number(params.get('shown'))||12,data.sessions.length||12)),busy=false;
 const $=selector=>root.querySelector(selector);
-let syncing=false,syncMessage='',syncedActivity;
+let syncing=false,syncMessage='',syncedActivity,garmin;
 function showSyncStatus(){
  const status=$('#sync-status'),button=$('#sync');
- if(!status||!button)return;
+ if(!status)return;
+ if(!button&&view==='today'&&data.garminConfigured){
+  const heading=$('.td-page-heading');
+  if(status.parentElement!==heading){
+   status.className='td-garmin';
+   heading?.append(status);
+  }
+  const checking=garmin?.status==='checking',complete=garmin?.status==='current';
+  const stamp=garmin?.lastSuccessAt;
+  const last=stamp&&Number.isFinite(Date.parse(stamp))?new Intl.DateTimeFormat('en-AU',{hour:'numeric',minute:'2-digit'}).format(new Date(stamp)):'';
+  const message=!garmin?'Connecting to Garmin':checking
+   ?garmin.phase==='recovery'?'Updating recovery':garmin.phase==='queued'?'Sync queued':garmin.phase==='starting'?'Checking':'Syncing in background'
+   :complete?last?'Checked '+last:'Up to date'
+   :garmin.status==='offline'?'Offline':garmin.status==='reconnect'?'Reconnect in Account':garmin.pending?'Retry scheduled':'Check Account';
+  const text=garmin?'Garmin · '+message:message;
+  if(status.textContent!==text)status.textContent=text;
+  status.dataset.state=checking?'busy':complete?'ready':'waiting';
+  return;
+ }
+ if(!button)return;
  button.disabled=syncing;
  status.textContent=syncMessage;
  if(syncedActivity){
@@ -49,10 +69,12 @@ function week(){
 }
 function workouts(){
  const {modalities,activeDays}=data.summary,journal=data.journalStrength;
- if(!modalities.length&&!journal?.sessions)return '';
+ const lifts=data.hybrid?.rows.filter(s=>s.type==='strength'&&(s.status==='done'||s.checked>0))??[];
+ if(!modalities.length&&!journal?.sessions&&!lifts.length)return '';
  const total=modalities.reduce((n,row)=>n+row.sessions,0);
  return `<section class="td-week td-workouts" aria-labelledby="workout-title"><div class="td-section-top"><h2 id="workout-title">Workout mix</h2><span>Last 28 days</span></div>
  ${total?`<p class="pr-note">${total} recorded ${total===1?'activity':'activities'} across ${activeDays} ${activeDays===1?'day':'days'}.</p><ul>${modalities.map(m=>`<li><span>${label(m.kind)}</span><span>${m.sessions} ${m.sessions===1?'session':'sessions'}${m.duration.value!==null?' · '+recordedTime(m.duration.value):''}${m.duration.count>0&&m.duration.count<m.sessions?' recorded':''}</span></li>`).join('')}</ul>`:''}
+ ${lifts.length?`<p class="pr-note"><a href="/training?view=progress#gym-history">${lifts.length} strength ${lifts.length===1?'log':'logs'} in Workouts</a> over the last 14 days.</p>`:''}
  ${journal?.sessions?`<p class="pr-note"><a href="/journal#strength">${journal.sessions} strength ${journal.sessions===1?'entry':'entries'} in Journal</a> over the last 14 days. These may also appear in your activity record.</p>`:''}</section>`;
 }
 function sessions(){const selected=data.sessions.filter(s=>type==='all'||(type==='run'?s.run:!s.run));return `<section class="td-all-sessions" aria-labelledby="sessions-title"><div class="td-section-top"><div><h1 id="sessions-title">Sessions</h1><p>${selected.length} ${selected.length===1?'activity':'activities'}</p></div><a class="secondary-button" href="/account#connections">Import activity</a></div><div class="td-session-tools"><div class="tr-window" role="group" aria-label="Session type">${[['all','All'],['run','Running'],['other','Other activities']].map(([key,label])=>`<button data-type="${key}" aria-pressed="${type===key}">${label}</button>`).join('')}</div>${windows()}</div><div class="td-session-list">${rows(selected.slice(0,shown))||'<div class="td-empty"><h2>No sessions in this view</h2><p>Try another activity type or date range.</p></div>'}</div>${selected.length>shown?'<button class="secondary-button" id="more-sessions">Show more sessions</button>':''}</section>`;}
@@ -60,7 +82,7 @@ function windows(){return `<div class="tr-window" role="group" aria-label="Histo
 let coachingRoot,disposeProgress;
 function render(){
  disposeProgress?.();
- root.innerHTML=`<main id="training-main" class="td-main" data-view="${view}">${view==='today'?`<div class="td-page-heading"><div><h1>Training</h1><p><time datetime="${esc(data.anchor)}">${new Date(data.anchor+'T12:00Z').toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})}</time>${data.dataset==='synthetic'?' · Synthetic preview':''}</p></div></div><div class="td-home-grid">${latest()}${data.sessions.length?`<section class="td-coach" id="home-coach" aria-label="Coaching brief"></section><aside>${week()}${workouts()}${data.cloud&&data.goals?.weekly?.status&&data.goals.weekly.status!=='unset'?goalMarkup(data.goals.weekly,'weekly-distance'):''}</aside>`:''}</div>${data.sessions.length?`<section class="td-recent" aria-labelledby="recent-title"><div class="td-section-top"><h2 id="recent-title">Recent activities</h2><a href="${url('sessions')}">All sessions ${arrow}</a></div><div class="td-session-list">${rows(data.sessions.slice(0,4))}</div></section>`:''}`:view==='sessions'?sessions():`<div class="td-page-heading"><div><h1>Progress</h1><p>Compare recorded activity by month.</p></div>${windows()}</div><section id="progress" class="pr-section" aria-label="Training progress"></section><details class="td-record-details"><summary>Sources and calculations</summary><p>Running totals include recorded runs and imported summaries. On the private app, Garmin treadmill runs count toward running volume. Cycling is tracked separately. Recorded time can come from timer, running, moving or elapsed time. GPS efforts and zone charts require samples. Missing sessions are unknown.</p></details>`}<footer class="td-footer"><a href="/account#connections">Garmin &amp; imports</a><span id="sync-status" role="status"></span>${data.local?'<button class="text-button" id="sync">Sync Garmin</button>':''}</footer></main><p class="td-notice" id="notice" role="status"></p>`;
+ root.innerHTML=`<main id="training-main" class="td-main" data-view="${view}">${view==='today'?`<div class="td-page-heading"><div><h1>Training</h1><p><time datetime="${esc(data.anchor)}">${new Date(data.anchor+'T12:00Z').toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})}</time>${data.dataset==='synthetic'?' · Synthetic preview':''}</p></div></div><div class="td-home-grid">${trainingHero(data,detail)||latest()}${data.sessions.length||data.hybrid?`<section class="td-coach" id="home-coach" aria-label="Coaching brief"></section><aside>${data.cloud&&data.goals?.weekly?.status&&data.goals.weekly.status!=='unset'?goalMarkup(data.goals.weekly,'weekly-distance'):''}${week()}${workouts()}</aside>`:''}</div>${data.sessions.length?`<section class="td-recent" aria-labelledby="recent-title"><div class="td-section-top"><h2 id="recent-title">Recent activities</h2><a href="${url('sessions')}">All sessions ${arrow}</a></div><div class="td-session-list">${rows(data.sessions.slice(0,4))}</div></section>`:''}`:view==='sessions'?sessions():`<div class="td-page-heading"><div><h1>Progress</h1><p>${data.hybrid?'Your training by week and month.':'Compare recorded activity by month.'}</p></div>${windows()}</div><section id="progress" class="pr-section" aria-label="Training progress"></section><details class="td-record-details"><summary>Sources and calculations</summary><p>Running totals include recorded runs and imported summaries. On the private app, Garmin treadmill runs count toward running volume. Cycling is tracked separately. Recorded time can come from timer, running, moving or elapsed time. GPS efforts and zone charts require samples. Missing sessions are unknown.</p></details>`}<footer class="td-footer"><a href="/account#connections">Garmin &amp; imports</a><span id="sync-status" role="status"></span>${data.local?'<button class="text-button" id="sync">Sync Garmin</button>':''}</footer></main><p class="td-notice" id="notice" role="status"></p>`;
  if(view==='progress')disposeProgress=mountProgress($('#progress'),data);
  if(view==='today'){const target=$('#home-coach');if(target&&data.cloud){if(coachingRoot)target.replaceWith(coachingRoot);else{
   coachingRoot=target;
@@ -142,6 +164,7 @@ async function load(choice,{force}){
  render();
 }
 signal.addEventListener('abort',()=>disposeProgress?.(),{once:true});
+if(view==='today'&&data.garminConfigured)observeGarmin(state=>{garmin=state;showSyncStatus();},signal);
 render();
 return next=>{
  const focus=root.contains(document.activeElement)?document.activeElement:null;

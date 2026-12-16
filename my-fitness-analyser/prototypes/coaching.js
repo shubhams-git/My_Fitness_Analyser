@@ -3,8 +3,8 @@ import { privateJson } from './session.js';
 import { ERGO_TRAINING_DISCLOSURE } from './analysis-consent.js';
 export { coachingContent, formatFact } from './coaching-content.js';
 
-const trackCalls = ['Lacing up the run log…', 'Checking the splits against your recent runs…',
- 'Following the effort through the finish…', 'Looking for the cue that matters next…'];
+const trackCalls = ['Reading your training log…', 'Comparing the plan with recorded sessions…',
+ 'Checking sleep, HRV and steps…', 'Preparing your next step…'];
 const tokenCount = value => Number.isSafeInteger(value) ? value.toLocaleString('en-AU') : 'Unavailable';
 const creditCost = value => Number.isFinite(value) ? `US$${value.toFixed(9)}` : 'Unavailable';
 
@@ -38,12 +38,18 @@ export async function mountCoaching(root,{settings=false,signal}={}){
   if(!state||signal?.aborted||!root.isConnected)return;
   const {review,consent}=state,enabled=consent?.enabled===true;
   const ergo=state.ergoConfigured||consent?.disclosureVersion===ERGO_TRAINING_DISCLOSURE;
-  root.innerHTML=`<div class="ai-header"><${heading}>${title}</${heading}><span class="ai-status">${settings?(enabled?'Sharing on':'Sharing off'):review?.model?(review.attempt?.gateway?'Ergo coach':'OpenRouter coach'):'Run record'}</span></div>
+  root.innerHTML=`<div class="ai-header"><${heading}>${title}</${heading}><span class="ai-status">${settings?(enabled?'Sharing on':'Sharing off'):review?.model?(review.attempt?.gateway?'Ergo coach':'OpenRouter coach'):'Training log'}</span></div>
   ${settings?`<details class="ai-sharing" open><summary>What is shared for Training analysis?</summary>
-    <p>Training coaching shares summaries of recent runs and splits, structured check-ins and run intent, training volume, workout summaries, active goals and zones, and available recovery measurements with ${ergo?'Vercel AI Gateway and Amazon Bedrock, or OpenRouter and its model providers when Ergo is unavailable':'OpenRouter and the model providers used for the brief'}. Names, GPS routes and notes stay private.</p>
-    <p>Turning sharing off stops future requests. Your coaching brief is still available.</p></details>
+    ${consent?.needsReview?'<p><strong>Sharing is paused.</strong> Review the updated notice to include your Stride plan and automatic set analysis.</p>':''}
+    <p><strong>When you update your brief</strong>, we share your weekly plan, 14 days of workout summaries, recent runs and splits, structured check-ins, goals, event name, zones and recovery measurements with ${ergo?'Vercel AI Gateway and Amazon Bedrock, or OpenRouter and its model providers when Ergo is unavailable':'OpenRouter and the model providers used for the brief'}. Your account name, GPS routes and notes stay private.</p>
+    <p><strong>When you open the app or save a workout</strong>, strength logs can be analysed in the background. OpenRouter and its providers receive coded weights, reps, equipment types and set details. We store the results for Progress and coaching. Requests require zero pricing and deny provider data collection.</p>
+    <p>Turning sharing off stops new requests. You can still see your training log and a brief based on it.</p></details>
+    ${state.routes?.length?`<details class="ai-evidence ai-models"><summary>Coaching models</summary>
+     ${ergo?'<p>Amazon Ergo via Vercel AI Gateway is first when enabled and covered by free credits.</p>':''}
+     <p>OpenRouter options are checked for zero pricing before use.</p>
+     <ul>${state.routes.map(model=>`<li>${esc(model)}</li>`).join('')}</ul></details>`:''}
     <button class="secondary-button" data-ai="sharing" type="button">${enabled?'Turn AI sharing off':ergo?'Allow Training AI sharing':'Allow OpenRouter sharing'}</button>
-    ${enabled&&ergo&&!consent.ergoSharing?'<button class="secondary-button" data-ai="allow-ergo" type="button">Allow Ergo sharing</button>':''}`:coachingContent(review)+coachingContext(review,state.coachingSettings)+`<div class="ai-actions"><p class="ai-feedback-hint">Log how each run felt for more useful analysis.</p><button class="primary-button" data-ai="generate" type="button">${busy?'Updating analysis…':'Update analysis'}</button><a class="text-button" href="/account#ai-settings">AI settings</a></div>`}
+    ${enabled&&ergo&&!consent.ergoSharing?'<button class="secondary-button" data-ai="allow-ergo" type="button">Allow Ergo sharing</button>':''}`:coachingContent(review)+coachingContext(review,state.coachingSettings)+`<div class="ai-actions"><p class="ai-feedback-hint">${consent?.needsReview?'Review the updated sharing notice in AI settings.':review?.evidence?.trainingPlan?'Confirm finished sessions in Workouts to keep your brief current.':'Save workouts and run check-ins to help personalise your brief.'}</p><button class="primary-button" data-ai="generate" type="button">${busy?'Updating analysis…':'Update analysis'}</button><a class="text-button" href="/account#ai-settings">AI settings</a></div>`}
   <p class="ai-message" role="status">${esc(message)}</p>
   ${busy&&!settings?`<div class="ai-brewing"><div class="ai-track" role="progressbar" aria-label="Preparing coaching analysis"></div>
    <p data-ai-lap>${trackCalls[lap]}</p><span class="ai-elapsed" data-ai-elapsed aria-hidden="true">0 s</span></div>`:''}

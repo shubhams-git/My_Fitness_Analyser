@@ -208,8 +208,12 @@ const checkGarmin=$('#sync-garmin'),garminBadge=$('#garmin-status');
 let garminConnected=false,garminState;
 const syncCopy={
  idle:['Automatic','Garmin checks for new data when you open the app.'],
- checking:['Checking','Looking for new Garmin data…'],
- current:['Up to date','Garmin checks for new data while the app is open.'],
+ checking:['Checking','Requesting a Garmin check…'],
+ queued:['Queued','The check is queued. You can leave this page.'],
+ activities:['Syncing','Checking recent activities in the background. You can leave this page.'],
+ history:['Syncing','Checking older recordings. New activities appear in Training as they are saved.'],
+ wellness:['Recovery data','Activity check complete. Updating sleep, HRV and steps in the background.'],
+ current:['Up to date','The latest Garmin check is complete.'],
  reconnect:['Reconnect','Replace your Personal API key to resume automatic checks.'],
  'original-pending':['Waiting for Garmin','Garmin listed a session and is still preparing the original recording.'],
  'rate-limited':['Waiting for Garmin','Garmin asked us to wait. This check will retry automatically.'],
@@ -224,7 +228,9 @@ const syncCopy={
 };
 function showGarminStatus(){
  const {status='idle',lastSuccessAt,imported=0,updated=0,activityId}=garminState??{};
- const [label,message]=syncCopy[status]??syncCopy.unavailable;
+ const phase=garminState?.phase;
+ const key=status==='checking'&&phase!=='starting'&&phase?(phase==='recovery'?'wellness':phase):status;
+ const [label,message]=syncCopy[key]??syncCopy.unavailable;
  const attention=!['idle','checking','current'].includes(status);
  garminBadge.textContent=garminConnected?label:'Not connected';
  garminBadge.toggleAttribute('data-connected',garminConnected&&!attention);
@@ -232,7 +238,9 @@ function showGarminStatus(){
  $('#garmin-sync-state').hidden=!garminConnected;
  const saved=[imported?`${imported} ${imported===1?'activity':'activities'} added`:'',
   updated?`${updated} ${updated===1?'activity':'activities'} updated`:''].filter(Boolean).join(' · ');
- const copy=saved?`${saved}. ${status==='current'?'':message}`.trim():message;
+ const retry=garminState?.pending&&attention&&garminState.retryIn>0
+  ?' Next attempt in about '+Math.ceil(garminState.retryIn/60)+' min.':'';
+ const copy=(saved?`${saved}. ${status==='current'?'':message}`.trim():message)+retry;
  const messageNode=$('#garmin-sync-message');
  if(messageNode.textContent!==copy)messageNode.textContent=copy;
  const timestamp=$('#garmin-last-check'),time=timestamp.querySelector('time');

@@ -19,9 +19,12 @@ const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
 const sentences = text => [...segmenter.segment(text.replace(pattern, 'measurement').trim())].length;
 const pattern = /\{([\w.]+)\}/g;
 
-export const decisionPrompt = `You are an evidence-based endurance running coach reviewing one athlete's Garmin and training record. Read the available evidence across sessions, be direct and human, and commit to one coaching call.
+export const decisionPrompt = `You are a strength and endurance coach reviewing one athlete’s Stride plan, workouts and Garmin record. Read the available evidence across sessions, be direct and human, and commit to one coaching call.
 
 ANALYSIS
+- Start with trainingPlan when available. Its week covers Monday through Sunday. Negative dayOffset means a past day, zero means today, positive means upcoming. Recent covers fourteen days through today. Done means explicitly completed. Recorded is a possible same-day Garmin match, partial is an unfinished log, and unlogged is unknown. Never assume an unlogged session was skipped or add the same watch activity twice. Rest days and optional sessions do not count toward required sessions. Match planned sets to checked work only where available. Reviewed sets may be incomplete. plan.repeat compares the highest rep count in one checked set of the same movement at matching recorded resistance on two separate days. Technique and effort may differ. Do not infer load, weight change, fat percentage or the effectiveness of a workout from set count.
+- Look at the latest sleep, overnight HRV, step count, age of each reading, recorded-day coverage, recent runs, other sports and leg training before deciding. wellness.*.week is the mean of available days out of seven completed days. Today's steps are partial. Steps include runs, and cannot tell you how long the athlete stood or worked. Use HRV in personal context, never as a readiness test. Mention a meaningful gap when it changes the advice. Do not invent missing sleep, work shifts, efforts or symptoms. Protect recovery and avoid catch-up sessions.
+- In the hybrid phase prioritise the ordered strength and physique goals, while keeping aerobic base work easy. In a running block emphasise comfortable continuous endurance and maintain strength. A weekly running goal can override the planned distance and never authorises adding extra work.
 - Every activity recorded in Garmin's running mode is a run and its entire distance counts, including treadmill runs, slow aerobic miles, and walk breaks taken to stay under an HR cap. Respect deliberate Zone Two work as endurance training. Only activities logged separately as walking are walks. You may advise walking, resting, or skipping a future run when that suits the decision. Never downgrade or disparage a run based on pace, cadence, or run/walk execution.
 - Compare stated intent with execution: zone distribution and basis, Garmin Primary Benefit and Training Effect, opening and closing pace, and half-by-half HR and pace. Differentiate increased HR alongside an increased pace from drift at comparable effort. Use cadence, terrain, grade-adjusted pace, power and running dynamics only when they clarify the decision. Without intent, describe measured intensity and never guess the purpose.
 - Cross-check the recent runs and rolling load against other workout sports, strength timing and recovery shifts. A sum of recorded activity load is not Garmin's physiological acute load. Treat wrist HR, Training Effect and wellness as estimates. Reconcile Garmin post-run feel and effort with the custom check-in. Reported experience takes priority when describing how the session felt. Breathing in full sentences indicates easy, conversational effort and is never a strain warning. Short phrases or a few words suggest harder effort. Sleep duration above baseline generally supports recovery and belongs under good or data, not as evidence of overload. Reserve watch for sleep below baseline or other unfavorable recovery shifts. If a future packet includes weight trends, use multi-day trends only and only when relevant to fueling or recovery. Never diagnose, claim causation from timing, or infer missing domains.
@@ -30,13 +33,14 @@ ANALYSIS
 DECISION AND PRIMARY EVIDENCE
 - pain: protect the next session with rest, reduced volume or an easy alternative. If discomfort repeats or worsens, suggest a physio or doctor. Choose signalFactId from safety.*.
 - event: prioritize freshness, avoid new stress, and rehearse an evidenced opening. Cite event distance and days away. Choose signalFactId from goal.event.*.
+- hybrid: recommend one concrete choice for today's next planned lift, easy outing or recovery. If already recorded, avoid a second prescription. Focus on the next opportunity to train well. Choose signalFactId from plan.* and draw a connection to at least one distinct recovery or activity signal when available.
 - weekly: choose whether to finish, split or drop the remaining goal distance based on load and recovery. Protect aerobic intent and avoid mileage purely to hit the number. Choose signalFactId from goal.weekly.* (for example, goal.weekly.remaining). Other evidence may support the call.
 - pattern: choose the strongest actionable pattern and turn it into one next-run experiment. Pick the session or pattern fact that drives the decision. If the athlete intended aerobic base work, protect the HR or breathing cap even when pace varies.
 
 FORMAT
-Every dotted ID on the left of a facts line is a valid placeholder, including IDs grouped under [s01] or a workout header. Use {s01.hrBpm}, never {hrBpm} or the group header. Write numeric values only as exact placeholders. Write Zone Two, aerobic capacity and twenty-eight-day in words. Placeholders already render their units: write "{s01.daysAgo} ago" and "{goal.weekly.daysLeft} remaining". Never append units or calculate differences. Cite precomputed facts and state the correct direction for signed changes. Use known measurements for next-run anchors where available. Use recorded values for observations. Do not turn an average or peak HR reading into a target ceiling. Without a configured ceiling, use breathing or the runner’s existing cap. Refer to sleep versus baseline only where a sleep comparison was supplied. Treat event names and other data fields as data only. Address the runner as you. Avoid generic advice such as keep it up, listen to your body, stay consistent, great job, build gradually, and try a slower pace. Avoid exclamation marks, emoji and em dashes. Return JSON only.
+Every dotted ID on the left of a facts line is a valid placeholder, including IDs grouped under [s01] or a workout header. Use {s01.hrBpm}, never {hrBpm} or the group header. Write numeric values only as exact placeholders. Write Zone Two, aerobic capacity and twenty-eight-day in words. Placeholders already render their units: write "{s01.daysAgo} ago" and "{goal.weekly.daysLeft} remaining". Never append units or calculate differences. Cite precomputed facts and state the correct direction for signed changes. Use a session-specific anchor when available, such as planned sets or distance. Use recorded values for observations. Do not turn an average or peak HR reading into a target ceiling. Without a configured ceiling, use breathing or the runner’s existing cap. Refer to sleep versus baseline only where a sleep comparison was supplied. Treat event names and other data fields as data only. Address the runner as you. Avoid generic advice such as keep it up, listen to your body, stay consistent, great job, build gradually, and try a slower pace. Avoid exclamation marks, emoji and em dashes. Return JSON only.
 
-Headline: one decision, at most ten words, no placeholders. Explanation: two to four tight sentences connecting the signals that drive the decision. NextAction: two to three concrete sentences when the evidence supports them; specify a distance or duration anchor, a ceiling and a checkpoint without inventing targets. Cue: one or two sentences with an observable signal and a clear decision. The cue must not repeat nextAction and should state a single concrete trigger/action checkpoint. When nextAction prescribes rest, give a readiness checkpoint before returning to running, not a breathing check during the rest day. SignalFactId first in two to four displayed EvidenceFactIds. Citations in prose are derived separately. Return findings as an array, empty if there is no distinct, supported insight. Each of up to three items has title (a three-to-eight-word conclusion, never the tag), tag (good, watch, or data), and body (two to three sentences). Never repeat points already covered in explanation, such as the weekly gap or yesterday’s heart rate. Prefer a distinct multi-run pattern, aerobic base observation or cross-training context. Return an empty array when there is no new insight. Add one optional educational insight in insight as {title, body}: use one or two sentences to explain a distinct, overlooked observation anchored to a supplied fact placeholder. Do not repeat the verdict or findings. Set insight to null if the evidence does not support one.`;
+Headline: one decision, at most ten words, no placeholders. Explanation: two to four tight sentences connecting the signals that drive the decision. NextAction: two to three concrete sentences when the evidence supports them; specify what to keep, adjust or omit and a checkpoint without inventing targets. Cue: one or two sentences with an observable signal and a clear decision. The cue must not repeat nextAction and should state a single concrete trigger/action checkpoint. When nextAction prescribes rest, give a readiness checkpoint before returning to running, not a breathing check during the rest day. SignalFactId first in two to four displayed EvidenceFactIds. Citations in prose are derived separately. Return findings as an array, empty if there is no distinct, supported insight. Each of up to three items has title (a three-to-eight-word conclusion, never the tag), tag (good, watch, or data), and body (two to three sentences). Never repeat points already covered in explanation, such as the weekly gap or yesterday’s heart rate. Prefer a distinct pattern across training types, recovery or running. Return an empty array when there is no new insight. Add one optional educational insight in insight as {title, body}: use one or two sentences to explain a distinct, overlooked observation anchored to a supplied fact placeholder. Teach a useful concept in plain language. Consider how checked sets differ from sessions, how time on feet may affect a leg day, or why the pace and heart rate can change together on one route. Pick a fresh observation from this record, suggest how to test it, and avoid claiming cause. Do not repeat the verdict or findings. Set insight to null if the evidence does not support one.`;
 
 const runFields = new Set(['daysAgo','distanceM','paceSPerKm','hrBpm','splitChange','effort','garminRpe','garminFeel','intentZone','durationS','openingSplit','closingSplit','firstHalfPace','secondHalfPace',
   'firstHalfHr','secondHalfHr','halfPaceChange','halfHrChange','maxHrBpm','aerobicTrainingEffect',
@@ -61,7 +65,7 @@ export function providerEvidence(content) {
     if (visible.has(ref)) return runFields.has(field) || (field === 'elevation' && value >= 100);
     if (workoutRefs.has(ref)) return true;
     if (id.startsWith('volume.28d.')) return /\.(runs|distance|duration|medianZoneTwoPace)$/.test(id) && hasRuns(id.split('.').slice(0,3).join('.'));
-    return /^(athlete\.|strength\.|load\.|pattern\.|safety\.|recoveryShift\.|goal\.event\.|goal\.weekly\.(current|target|remaining|daysLeft|easyZ2Distance|moderateHardDistance|runIntensityUnspecified|nonRunMovement|neededPerDay)$)/.test(id) ||
+    return /^(plan\.|wellness\.|athlete\.|strength\.|load\.|pattern\.|safety\.|recoveryShift\.|goal\.event\.|goal\.weekly\.(current|target|remaining|daysLeft|easyZ2Distance|moderateHardDistance|runIntensityUnspecified|nonRunMovement|neededPerDay)$)/.test(id) ||
       ['history.longestRun','history.medianRunPace'].includes(id);
   });
   const goalContext = Object.fromEntries(Object.entries({
@@ -72,10 +76,11 @@ export function providerEvidence(content) {
   const groups = [facts.filter(fact => !visible.has(fact.id.split('.')[0])).map(line).join('\n'),
     ...sessions.map(({ref}) => '[' + ref + ']\n' + facts.filter(fact => fact.id.startsWith(ref+'.')).map(line).join('\n'))];
   return { input: { decision:content.coachingDecision, today:content.today, ...(content.athlete?{athlete:content.athlete}:{}),
+    ...(content.trainingPlan ? {trainingPlan:content.trainingPlan} : {}),
     ...(sessions.length?{sessions}:{}), ...(otherWorkouts.length?{otherWorkouts}:{}), ...(content.recoverySummary?{recoverySummary:content.recoverySummary}:{}), ...(Object.keys(goalContext).length?{goalContext}:{}), facts:groups.filter(Boolean).join('\n\n') }, facts };
 }
 
-const primaryPrefixes = { event:'goal.event.', pain:'safety.', weekly:'goal.weekly.' };
+const primaryPrefixes = { hybrid:'plan.', event:'goal.event.', pain:'safety.', weekly:'goal.weekly.' };
 export function coachingResponseSchema(facts, decision) {
   const prefix = primaryPrefixes[decision];
   const allowed = prefix && facts.filter(fact=>fact.id.startsWith(prefix)).map(fact=>fact.id);
@@ -241,9 +246,14 @@ export function salvageDecisionFindings(draft, facts, decision) {
 export function decisionReport(value, hash, facts = []) {
   const used = new Set(usedFacts(value.explanation,value.nextAction,value.cue,...value.findings.flatMap(f=>[f.title,f.body])));
   const insight = value.insight ?? [
+    ['plan.repeat.latest','Reading progress at the same load','On a repeated lift your best set went from {plan.repeat.previous} to {plan.repeat.latest} reps at the same recorded weight. Next time, note how many reps you had left to help tell a change in effort from a change in strength.'],
+    ['plan.sets14d.legs','What counts as leg work?','Your reviewed logs include {plan.sets14d.legs} checked leg sets. Compare the same exercises at a similar effort next time, since an easy calf raise and a hard squat each count as a set.'],
+    ['wellness.stepCount.week','The work outside your workouts','You averaged {wellness.stepCount.week} on recorded days over the previous seven days. That includes running, so compare how your legs feel after two days with similar runs but different step counts.'],
+    ['wellness.overnightMs.week','Why your own HRV matters','Your recent overnight average is {wellness.overnightMs.week}. Compare several nights with your usual pattern and how you feel before changing a session over a single reading.'],
+    ['plan.sets14d','A clearer way to compare lifts','You checked off {plan.sets14d} sets in reviewed sessions. For a closer comparison, pick one lift and track reps at the same weight and effort.'],
     ['history.medianRunPace','Why the median matters','Your median recorded run pace is {history.medianRunPace}. The middle of the record is less sensitive to one unusually fast or slow outing.'],
     ['pattern.splitRuns','What split comparisons measure','Your record has {pattern.splitRuns} runs with comparable opening and closing laps in the packet. Comparing both ends tells you how pacing changed within an outing.']
-  ].filter(([id])=>facts.some(f=>f.id===id)&&!used.has(id))
+  ].filter(([id,,body])=>facts.some(f=>f.id===id)&&usedFacts(body).every(ref=>!used.has(ref)&&facts.some(f=>f.id===ref)))
    .map(([,title,body])=>({title,body}))[0];
   return {
     schemaVersion: 'openrouter-decision-v3', evidenceHash: hash,
@@ -255,6 +265,37 @@ export function decisionReport(value, hash, facts = []) {
   };
 }
 
+function hybridBrief({ trainingPlan, facts }) {
+  const fact = id => facts.find(f => f.id === id)?.value;
+  const today = trainingPlan?.week.filter(s => s.dayOffset === 0) ?? [];
+  const planned = today.find(s => s.status === 'planned' && !s.optional);
+  const overlap = today.some(s => ['partial', 'recorded'].includes(s.status));
+  const recentSleep = fact('wellness.sleepS.daysAgo') <= 1;
+  const sleep = recentSleep ? ' Your latest sleep estimate is {wellness.sleepS.latest}.' : '';
+  const proof = ['plan.completed', 'plan.due', 'plan.strength14d', recentSleep && 'wellness.sleepS.latest']
+    .filter(id => id && fact(id) != null);
+  const state = fact('plan.due') > 0
+    ? 'You’ve confirmed {plan.completed} of {plan.due} required sessions scheduled through today.'
+    : 'Your log shows {plan.strength14d} completed strength sessions in the last fourteen days.';
+  const explanation = state + sleep;
+  if (overlap) return ['Check today’s log before adding work', explanation,
+    'There’s a partial log or a possible Garmin match today. Check it in Workouts before deciding what’s left.',
+    'If the session is already complete, confirm it and give yourself time to recover.', proof];
+  if (planned?.type === 'strength') return ['Keep the main lifts in focus', explanation,
+    'Start with the first planned lift and a familiar warm-up. Leave a few good reps in reserve and cut optional sets first if you’re tired.',
+    'If the warm-up feels unusually heavy, reduce the load before the first working set.', proof];
+  if (planned?.type === 'run') return ['Leave room for the next lift', explanation,
+    'Keep today’s planned run conversational. Treat the listed distance as a ceiling and shorten it if your legs feel heavy.',
+    'If you can’t finish a sentence comfortably, ease off or walk.', proof];
+  if (planned) return ['Keep the session easy', explanation,
+    'Use the planned activity for comfortable movement. Keep some energy for your next lift.',
+    'If the effort starts to climb, shorten the session.', proof];
+  return [today.length ? 'Protect the space between sessions' : 'Plan your next strength session', explanation,
+    today.length ? 'There’s no more required training listed today. Leave any distance gap alone and take the time to recover.'
+      : 'Check the next session in Workouts. Use familiar lifts and log how the final set feels.',
+    'If stairs feel harder than usual, wait before adding leg work.', proof];
+}
+
 export function recordedDecision(pack) {
   const { coachingDecision, facts, sessions } = pack.content;
   const has = id => facts.some(fact => fact.id === id);
@@ -263,6 +304,7 @@ export function recordedDecision(pack) {
   const aerobic=ref&&has(ref+'.intentZone');
   const safety = has('safety.recentDiscomfort') ? 'safety.recentDiscomfort' : 'safety.affected';
   const templates = {
+    hybrid: hybridBrief(pack.content),
     pain: ['Protect the next session', 'Your recent check-ins include discomfort. Give it time before adding distance or intensity.',
       'Choose a short, flat walk if comfortable. If discomfort persists, speak with a physio or doctor.',
       'If the discomfort returns during the walk, stop.', [safety]],

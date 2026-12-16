@@ -62,3 +62,37 @@
  .td-main .td-session-tools {gap:10px;margin-block:18px}
  .td-main .td-all-sessions>.td-section-top .secondary-button {font-size:.85rem;padding-inline:12px}
 }
+
+.td-main[data-view="today"] .td-page-heading:has(.td-garmin) {
+ flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:8px 18px
+}
+.td-garmin {font:600 .8125rem/1.5 var(--font-display);color:var(--color-muted);font-variant-numeric:tabular-nums}
+.td-garmin[data-state="ready"] {color:var(--color-positive)}
+.td-garmin[data-state="busy"] {color:var(--color-heartRate)}
+
+/* Plan ribbon and training calendar share a compact legend. */
+.hy-lead h3{margin:16px 0 8px;font:italic 700 clamp(2rem,4vw,3.35rem)/1.01 var(--font-editorial);text-transform:uppercase;text-wrap:balance;overflow-wrap:anywhere}
+.hy-lead .td-section-top span,.hy-prescription,.hy-week-key{color:var(--color-muted);font:600 .84rem/1.5 var(--font-display)}
+.hy-lead .td-section-top span{text-align:end}
+.hy-prescription a,.hy-week-key a{color:var(--color-text)}
+.hy-days{margin-top:18px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-block:1px solid var(--color-divider)}
+.hy-days a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:10px 0;color:var(--color-text);text-decoration:none;transition:background .16s}
+.hy-days a:hover,.hy-days a[aria-current]{background:var(--color-raised)}
+.hy-days a[aria-current]{box-shadow:inset 0 -2px var(--color-accent);color:var(--color-accent)}
+.hy-days small,.hy-week-key{font-size:.78rem}
+.hy-days small{color:var(--color-muted)}
+.hy-days b{font:700 1.4rem/1 var(--font-editorial)}
+.hy-week-key,.hy-week-key span,.hy-days a span,.hy-marks{display:flex;align-items:center;gap:6px}
+.hy-week-key{margin:10px 0 16px;flex-wrap:wrap;gap:6px 16px}
+.hy-marks{min-height:8px;gap:2px}
+.hy-dot,.pr-calendar i.hy-dot{display:inline-block;flex:none;width:7px;height:7px;min-height:0;border-radius:50%;background:var(--mark)}
+.hy-lift,.hy-g0{--mark:var(--color-accent)}
+.hy-watch,.hy-g1{--mark:var(--color-heartRate)}
+.hy-other,.hy-g2{--mark:var(--color-positive)}
+.hy-g3{--mark:var(--color-elevation)}
+.hy-dot.hy-plan{border:1.5px solid var(--color-muted)}
+.hy-dot.hy-rest,.hy-dot.hy-missing{background:var(--color-border);border-radius:0;height:2px}
+.hy-dot.hy-missing{background:var(--color-warning)}
+.hy-days .hy-dot.hy-lift{--mark:var(--color-positive)}
+.hy-days+.hy-week-key .hy-lift{--mark:var(--color-positive)}
+.hy-days a span{height:9px}

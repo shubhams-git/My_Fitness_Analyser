@@ -1,3 +1,4 @@
+import {checkinFields,changeCheckin,cleanCheckin,missingCheckin,runCandidates,runRoutine} from './run-checkin.js';
 import {privateJson} from './session.js';
 import {days,readImport,setRows,setProgress as progress} from './workout-model.js';
 
@@ -139,7 +140,7 @@ export function mountWorkouts({root,data,route,signal}){
           ${log.exerciseNotes?.[e.exerciseId]?'<small class="wk-memo">'+esc(log.exerciseNotes[e.exerciseId])+'</small>':''}</span>
           <span class="wk-done" role="img" aria-label="${p.checked} of ${p.total} checked">${done?icon('tick'):p.checked+'/'+p.total}</span>${icon('next')}</button>`;
       }).join('')}`:''}
-      <details class="wk-instructions" ${!items.length?'open':''}><summary>Session instructions ${icon('down')}</summary><p>${esc(s.description)}</p><p>${esc(t?.description)}</p></details>`;
+      ${s.type==='run'?runList(s,log):`<details class="wk-instructions" ${!items.length?'open':''}><summary>Session instructions ${icon('down')}</summary><p>${esc(s.description)}</p><p>${esc(t?.description)}</p></details>`}`;
   }
   function sheet(title,subtitle,body,actions){
     dialog.innerHTML=`<header><div><h2 tabindex="-1" id="wk-title">${esc(title)}</h2><small>${esc(subtitle)}</small></div>${button('close',icon('close'),'','Close')}</header>
@@ -181,6 +182,10 @@ export function mountWorkouts({root,data,route,signal}){
     const local=draft(session.id);
     entry=structuredClone(local?.log||logs[session.id]||{});
     entry.sets??={};entry.exerciseNotes??={};
+    if(session.type==='run'){
+      entry.runCheckin=cleanCheckin(entry.runCheckin,entry.rpe);
+      if(!entry.runSteps||typeof entry.runSteps!=='object'||Array.isArray(entry.runSteps))entry.runSteps={};
+    }
     const items=exercises(plan,session);
     for(const e of items)entry.sets[e.exerciseId]=setRows(entry,e);
     step=index!==undefined?Number(index):items.findIndex(e=>entry.sets[e.exerciseId].some(r=>!r.checked));
@@ -215,6 +220,110 @@ export function mountWorkouts({root,data,route,signal}){
     }
   }
   const field=(k,title,mode='text')=>`<label>${title}<input data-field="${k}" inputmode="${mode}" value="${esc(entry[k])}" maxlength="${mode==='text'?200:28}"></label>`;
+  let recordings=[],loadingRuns=false;
+  function runList(s,log,interactive=false){
+    return '<ol class="wk-phases">'+runRoutine(plan,s,date).map(({id,title,detail},i)=>{
+      const checked=log.runSteps?.[id]===true;
+      const label='<span class="wk-phase-index">'+(checked?icon('tick'):i+1)+'</span><span><strong>'+esc(title)+'</strong>'+(interactive?'':'<small>'+esc(detail)+'</small>')+'</span>';
+      return '<li class="'+(checked?'checked':'')+'">'+(interactive?
+        '<button type="button" data-do="phase:'+id+'" aria-pressed="'+checked+'">'+label+'</button>':label)+'</li>';
+    }).join('')+'</ol>';
+  }
+
+  const runInfo=a=>[a.title,Number.isFinite(a.distanceM)?(a.distanceM/1000).toFixed(2)+' km':'',
+    Number.isFinite(a.durationS)?Math.round(a.durationS/60)+' min':''].filter(Boolean).join(' · ');
+  async function findRuns(){
+    const area=$('#wk-activity');
+    if(!area||entry.activityId||loadingRuns)return;
+    loadingRuns=true;
+    try{
+      const result=await privateJson('/api/training?view=sessions&window=all',{signal});
+      if(!area.isConnected||signal.aborted)return;
+      if(result.viewer?.id&&result.viewer.id!==owner)throw Error();
+      recordings=runCandidates(result.sessions,date,logs,session.id);
+      area.innerHTML=recordings.length?
+        '<small>Link a recording from '+short(date)+' to share its check-in with Training.</small>'+
+        recordings.map((a,i)=>button('link:'+i,esc(runInfo(a))+icon('next'),'wk-review')).join(''):
+        '<small>No matching run yet. Log it here and link a recording later.</small>';
+    }catch{
+      if(area.isConnected)area.innerHTML='<small>Couldn’t check recordings. You can still log your run.</small>'+button('reload-runs','Retry');
+    }finally{
+      loadingRuns=false;
+      if(!area.isConnected&&$('#wk-activity')&&!entry.activityId)void findRuns();
+    }
+  }
+  async function linkRun(a){
+    if(!a||a.date!==date)return;
+    busy=true;
+    dialog.querySelectorAll('input,textarea,button,select').forEach(el=>el.disabled=true);
+    alert('Checking recording…');
+    try{
+      const payload=await privateJson('/api/data?activity='+encodeURIComponent(a.id)+'&checkin=1',{signal});
+      if(signal.aborted)return;
+      const id=payload.activityAliases?.[a.id]||a.id;
+      const activity=payload.activity||payload.activities?.find(row=>row.id===id);
+      if((payload.viewer?.id&&payload.viewer.id!==owner)||activity?.id!==id||activity.date!==date||
+        Object.entries(logs).some(([key,log])=>key!==session.id&&log.activityId===id))
+        throw Error('Recording changed. Reload before linking.');
+      const existing=payload.feedback?.[id];
+      if(existing?.complete&&(entry.runCheckin.note||entry.runCheckin.context.length||entry.runCheckin.intent||Object.values(entry.runCheckin.answers).some(Boolean))&&
+        !confirm('This recording has its own check-in. Use its saved answers in place of these check-in answers?'))return;
+      if(!entry.activityId&&(entry.actualDistanceKm||entry.durationMin)&&
+        !confirm('Use the recorded distance and time in place of the manual values?'))return;
+      entry.activityId=id;
+      if('distanceM' in a)entry.actualDistanceKm=Number.isFinite(a.distanceM)?Number((a.distanceM/1000).toFixed(3)):null;
+      if('durationS' in a)entry.durationMin=Number.isFinite(a.durationS)?Number((a.durationS/60).toFixed(2)):null;
+      entry.runCheckin=existing?.complete?cleanCheckin(existing):cleanCheckin(entry.runCheckin,entry.rpe);
+      entry.runCheckin.revision=existing?.revision||0;
+      if(!entry.runCheckin.intent&&existing?.intent)entry.runCheckin.intent=existing.intent;
+      entry.rpe=entry.runCheckin.answers.effort??null;
+      entry.checkinChanged=!existing?.complete;
+      persist();
+      editor();
+    }finally{
+      busy=false;
+      if($('#wk-error')?.textContent==='Checking recording…')alert('');
+      dialog.querySelectorAll('input,textarea,button,select').forEach(el=>el.disabled=false);
+    }
+  }
+
+  function runEditor(note){
+    const linked=entry.activityId;
+    const values=[entry.actualDistanceKm!=null?esc(entry.actualDistanceKm)+' km':'',
+      entry.durationMin!=null?esc(entry.durationMin)+' min':''].filter(Boolean).join(' · ');
+    const status=linked?
+      '<div class="wk-recording"><a href="/app.html?activity='+encodeURIComponent(linked)+'#checkin">View recorded run '+icon('next')+'</a>'+
+      '<small>'+values+'</small>'+button('reload-checkin','Reload answers')+button('unlink','Unlink')+'</div><small>Finishing updates the linked check-in. Save & close keeps unfinished answers in Workouts.</small>':
+      '<div id="wk-activity"><small>Looking for recorded runs…</small></div>';
+    return `${status}
+      <div class="wk-fields">
+        ${!linked?field('actualDistanceKm','Distance · km','decimal')+field('durationMin','Minutes','decimal'):''}
+        ${field('continuousMin','Longest jog · min','decimal')}${field('walkBreaks','Walk breaks')}
+      </div>
+      <details class="wk-steps"><summary>Mark warm-up and run steps ${icon('down')}</summary>${runList(session,entry,true)}</details>
+      <div class="checkin-form wk-checkin">${checkinFields(entry.runCheckin,{sport:'Run'},icon)}</div>
+      <details ${entry.changes||entry.notes||entry.saunaMinutes!=null?'open':''}><summary>Recovery & workout notes ${icon('down')}</summary>
+        ${field('changes','Changes or discomfort')}${field('nextMorning','Next morning')}${field('after48h','After 48 hours')}${note}
+        ${field('saunaMinutes','Sauna · min','numeric')}</details>
+      ${entry.done?button('reopen','Mark in progress','wk-outline'):''}`;
+  }
+  function validateRunCheckin(log,action){
+    if(action!=='finish')return;
+    const missing=missingCheckin(log.runCheckin);
+    if(missing){
+      const [name,message]=missing;
+      const group=$('.wk-checkin [data-question="'+name+'"]');
+      group.classList.add('missing');
+      group.querySelector('.question-error').textContent=message;
+      for(const input of group.querySelectorAll('input')){
+        input.setAttribute('aria-invalid','true');input.setAttribute('aria-describedby','error-'+name);
+      }
+      group.querySelector('input').focus({preventScroll:true});
+      group.scrollIntoView({block:'center'});
+      throw Error(message);
+    }
+    log.runCheckin.complete=true;
+  }
   let unsaved=false;
   function editor(){
     const items=exercises(plan,session),e=items[step],id=e?.exerciseId,x=plan.exercises[id];
@@ -244,6 +353,8 @@ export function mountWorkouts({root,data,route,signal}){
         <label>Exercise note<textarea rows="2" maxlength="1000" data-exnote placeholder="Seat, reps left, adjustments…">${esc(entry.exerciseNotes[id])}</textarea></label>
         <details><summary>Technique & equipment ${icon('down')}</summary><p>${esc(x.equipment)}</p>${[...(x.cues||[]),x.note].filter(Boolean).map(c=>'<p>'+esc(c)+'</p>').join('')}</details>
         ${button('review','Session notes & review '+icon('next'),'wk-review')}`;
+    }else if(session.type==='run'){
+      body=runEditor(note);
     }else{
       const remaining=items.filter(v=>entry.sets[v.exerciseId].some(r=>!r.checked));
       const jump=v=>{
@@ -254,9 +365,9 @@ export function mountWorkouts({root,data,route,signal}){
           <details class="wk-exceptions" ${remaining.length&&remaining.length<=3?'open':''}><summary>${remaining.length?plural(remaining.length,'exercise')+' with unchecked sets':'All exercises checked'}${icon('down')}</summary>
             ${(remaining.length?remaining:items).map(jump).join('')}</details>
           ${remaining.length&&remaining.length<items.length?'<details><summary>Completed exercises'+icon('down')+'</summary>'+items.filter(v=>!remaining.includes(v)).map(jump).join('')+'</details>':''}`:'<p>'+esc(session.description)+'</p>'}
-        <div class="wk-fields">${session.type==='run'?field('actualDistanceKm','Distance · km','decimal'):''}
-        ${session.type!=='rest'?field(session.type==='run'?'durationMin':'actualMinutes','Minutes','decimal')+field('rpe','Effort · 1–10','numeric'):''}
-        ${session.type==='run'?field('continuousMin','Longest jog · min','decimal'):''}</div>
+        <div class="wk-fields">
+        ${session.type!=='rest'?field('actualMinutes','Minutes','decimal')+field('rpe','Effort · 1–10','numeric'):''}
+        </div>
         ${session.type!=='rest'?field('changes','Changes or discomfort'):''}${note}
         <details ${entry.saunaMinutes!=null?'open':''}><summary>Sauna ${icon('down')}</summary>${field('saunaMinutes','Sauna · min','numeric')}</details>
         ${entry.done?button('reopen','Mark in progress','wk-outline'):''}`;
@@ -266,6 +377,7 @@ export function mountWorkouts({root,data,route,signal}){
     $('.wk-foot').insertAdjacentHTML('afterbegin','<div class="wk-save-state"><small id="wk-draft" role="status">'+hint+'</small>'+button('discard','Discard draft')+'</div>');
     $('[data-do="discard"]').hidden=!draft(session.id);
     if(unsaved)alert('Draft unavailable. Save before closing.');
+    if(session.type==='run'&&!entry.activityId)void findRuns();
   }
   async function save(action,confirmed=false){
     if(busy)return;
@@ -274,6 +386,7 @@ export function mountWorkouts({root,data,route,signal}){
     if(importing)change={action,plan:pending.plan,logs:pending.logs};
     else{
       const log=structuredClone(entry);
+      if(session.type==='run')validateRunCheckin(log,action);
       for(const k of ['actualDistanceKm','durationMin','actualMinutes','saunaMinutes','continuousMin','rpe']){
         if(log[k]==null||log[k]===''){delete log[k];continue;}
         const n=Number(String(log[k]).replace(',','.'));
@@ -306,10 +419,24 @@ export function mountWorkouts({root,data,route,signal}){
       change={action:'log',id:session.id,log};
     }
     busy=true;
-    dialog.querySelectorAll('input,textarea,button').forEach(el=>el.disabled=true);
+    dialog.querySelectorAll('input,textarea,button,select').forEach(el=>el.disabled=true);
     alert('Saving…');
     try{
-      const saved=await privateJson(route.endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...change,owner,revision})});
+      const log=change.log;
+      let synced=false;
+      if(action==='finish'&&session.type==='run'&&log.activityId&&log.checkinChanged){
+        const savedCheckin=await privateJson('/api/feedback',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({id:log.activityId,draft:log.runCheckin})});
+        if(signal.aborted)return;
+        entry.runCheckin=log.runCheckin=cleanCheckin(savedCheckin);
+        entry.checkinChanged=log.checkinChanged=false;
+        synced=true;
+        persist();
+      }
+      const saved=await privateJson(route.endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...change,owner,revision})}).catch(error=>{
+        if(synced)throw Error('Check-in saved to Training. Workout still pending. '+error.message);
+        throw error;
+      });
       if(signal.aborted)return;
       ({plan,logs,revision}=saved);
       if(importing)chooseDate(today());
@@ -317,19 +444,31 @@ export function mountWorkouts({root,data,route,signal}){
       unsaved=false;
       dialog.close();notify(importing?'Plan imported':types[session.type]+' saved · '+short(date));
     }finally{
-      busy=false;dialog.querySelectorAll('input,textarea,button').forEach(el=>el.disabled=false);
+      busy=false;dialog.querySelectorAll('input,textarea,button,select').forEach(el=>el.disabled=false);
     }
   }
   const canClose=()=>!busy&&(!unsaved||confirm('This draft could not be stored. Close and lose unsaved changes?'));
   dialog.addEventListener('cancel',e=>{if(!canClose())e.preventDefault();});
-  dialog.addEventListener('close',()=>{session=null;pending=null;render();
+  dialog.addEventListener('close',()=>{session=null;pending=null;dialog.replaceChildren();render();
     if(trigger)root.querySelector('[data-do="'+trigger+'"]')?.focus({preventScroll:true});});
   root.addEventListener('change',e=>{
-    if(e.target.matches('select')){chooseDate(plan.weeks[Number(e.target.value)].start);render();$('.wk-picker select').focus({preventScroll:true});}
+    if(e.target.matches('.wk-checkin input[type=radio],.wk-checkin select')){
+      changeCheckin($('.wk-checkin'),entry.runCheckin,e.target);
+      entry.rpe=entry.runCheckin.answers.effort;
+      entry.runCheckin.complete=false;
+      entry.checkinChanged=true;
+      alert('');persist();return;
+    }
+    if(e.target.matches('.wk-picker select')){chooseDate(plan.weeks[Number(e.target.value)].start);render();$('.wk-picker select').focus({preventScroll:true});}
   });
   root.addEventListener('input',({target:t})=>{
     if(!session)return;
     const id=exercises(plan,session)[step]?.exerciseId;
+    if(t.matches('.wk-checkin textarea')){
+      changeCheckin($('.wk-checkin'),entry.runCheckin,t);
+      entry.checkinChanged=true;
+      persist();return;
+    }
     if(t.dataset.field){
       entry[t.dataset.field]=t.value;
       if(t.hasAttribute('aria-invalid')){
@@ -344,10 +483,33 @@ export function mountWorkouts({root,data,route,signal}){
     persist();
   });
   root.addEventListener('click',async event=>{
+    const chip=event.target.closest('.wk-checkin [data-context]');
+    if(chip&&!busy){
+      const ctx=entry.runCheckin.context,label=chip.dataset.context;
+      if(ctx.includes(label))ctx.splice(ctx.indexOf(label),1);else ctx.push(label);
+      chip.setAttribute('aria-pressed',String(ctx.includes(label)));
+      entry.checkinChanged=true;
+      persist();return;
+    }
     const b=event.target.closest('[data-do]');
     if(!b||busy)return;
     const [a,i,j]=b.dataset.do.split(':');
     try{
+      if(a==='reload-runs')return await findRuns();
+      if(a==='link')return await linkRun(recordings[i]);
+      if(a==='reload-checkin'&&entry.activityId)return await linkRun({id:entry.activityId,date});
+      if(a==='unlink'){
+        if(!confirm('Keep these values in Workouts and remove the link? The recording and its check-in will stay in Training.'))return;
+        delete entry.activityId;delete entry.runCheckin.revision;delete entry.checkinChanged;
+        persist();return editor();
+      }
+      if(a==='phase'){
+        entry.runSteps[i]=!entry.runSteps[i];
+        b.setAttribute('aria-pressed',String(entry.runSteps[i]));
+        b.closest('li').classList.toggle('checked',entry.runSteps[i]);
+        b.querySelector('.wk-phase-index').innerHTML=entry.runSteps[i]?icon('tick'):String([...b.closest('ol').querySelectorAll('button')].indexOf(b)+1);
+        persist();return;
+      }
       if(a==='manage')return manage();
       if(a==='preview')return await preview();
       if(a==='backup'){
@@ -426,6 +588,12 @@ export function mountWorkouts({root,data,route,signal}){
       root.querySelector('[data-do="'+b.dataset.do+'"]')?.focus({preventScroll:true});
     }catch(error){if(dialog.open)alert(error.message);else notify(error.message);}
   });
-  if(plan)chooseDate(date);
+  if(plan){
+    const params=new URLSearchParams(location.search),day=params.get('day'),id=params.get('session');
+    const requested=days(plan).find(d=>d.date===day);
+    const index=id?requested?.sessions.findIndex(s=>s.id===id):0;
+    if(requested&&index>=0){chooseDate(day);selected=index;}
+    else chooseDate(date);
+  }
   render();
 }

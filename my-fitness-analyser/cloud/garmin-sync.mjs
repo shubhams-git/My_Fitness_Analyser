@@ -36,7 +36,7 @@ function changed(item,activity,signature){
 
 // Each step commits a small batch. A fresh scan can always resume from the newest page
 // because Garmin IDs from earlier successful steps are already in the library.
-export async function syncGarminStep(library,key,{offset=0,previousId,hadFailures=false,
+export async function syncGarminStep(library,key,{offset=0,previousId,hadFailures=false,background=false,recentOnly=false,
   client=new GarminClient(key),signal=AbortSignal.timeout(35000)}={}){
   const startedAt=new Date().toISOString();
   const result={startedAt,imported:0,updated:0,unchanged:0,skipped:0,failed:0,seen:0,complete:false,errors:[]};
@@ -44,12 +44,15 @@ export async function syncGarminStep(library,key,{offset=0,previousId,hadFailure
   const saved=new Map(Object.values(snapshot.state.activities).filter(a=>a.provider?.id).map(a=>[a.provider.id,a]));
   const pending=[],seen=new Set();
   let start=offset,attempted=0,exhausted=false,lastId=previousId;
+  // On a fresh scan prioritise the first new recording over backfill.
+  // Incremental scans stop after one page unless all entries are new.
+  const fileLimit=background&&offset===0?1:maxFiles;
   const fail=(message,activityId)=>{
     result.failed++;
     result.errors.push({message,...(activityId?{activityId}:{})});
   };
   try{
-    while(offset<maxHistory&&offset-start<pageSize*8&&attempted<maxFiles){
+    while(offset<maxHistory&&offset-start<pageSize*8&&attempted<fileLimit){
       if(signal.aborted)break;
       // The extra day covers differences between Garmin's search and local start dates.
       const verify=offset===start&&offset>0&&previousId!=null;
@@ -62,7 +65,7 @@ export async function syncGarminStep(library,key,{offset=0,previousId,hadFailure
       }
       let consumed=Number(verify);
       for(const item of page.slice(consumed)){
-        if(signal.aborted||attempted>=maxFiles||offset>=maxHistory)break;
+        if(signal.aborted||attempted>=fileLimit||offset>=maxHistory)break;
         consumed++;
         offset++;
         const id=String(item?.activityId);
@@ -113,7 +116,7 @@ export async function syncGarminStep(library,key,{offset=0,previousId,hadFailure
         }
       }
       if(exhausted)break;
-      if(consumed===page.length&&page.length<pageSize){
+      if(consumed===page.length&&(page.length<pageSize||recentOnly&&result.unchanged>0)){
         exhausted=true;
         break;
       }
@@ -134,7 +137,11 @@ export async function syncGarminStep(library,key,{offset=0,previousId,hadFailure
     result.failure={status:'provider'};
   }
   result.finishedAt=new Date().toISOString();
-  if(pending.length||exhausted){
+  if(background&&!pending.length&&exhausted&&!hadFailures&&!result.failed){
+    // No FIT or metadata changes. Store the time in the lightweight
+    // checkpoint rather than rewriting the complete JSONB activity library.
+    result.complete=true;
+  }else if(pending.length||exhausted){
     const savedResult=await library.mutateGarmin(data=>{
       const committed={...result,errors:[...result.errors]};
       for(const item of pending){

@@ -37,7 +37,8 @@ export function fieldNotesView({activity,archiveUrl='/training?view=sessions',pr
     </section>
     ${detailed?`<section class="fn-finding fn-chapter" id="session-finding" aria-label="Session observation"><div class="fn-chapter-label"><span class="fn-hairline"></span><span>Session takeaway</span></div>${observationPanel()}<div class="fn-finding-foot"><a href="#session-details" class="fn-round-link" aria-label="Explore the session details">${icon('chevrondown')}</a></div></section>
     <section class="fn-details fn-chapter${gps?'':' fn-summary-only'}" id="session-details" aria-label="Recorded session details">${gps?`<aside class="fn-atlas"><h2>Route and effort</h2><div class="fn-mini-map"><div class="route-svg">${miniRoute}</div></div><div class="fn-atlas-caption"><span class="route-selection">Full activity</span><span>Recorded GPS</span></div><p class="fn-atlas-note">Choose a time block to connect the route and chart.</p></aside>`:''}<div class="fn-detail-content">${!gps?'<p class="fn-atlas-note">No GPS in this record.</p>':''}${activity.records.length?`${analysisPanel()}<details class="av-device-data"><summary>Minute blocks and device laps</summary>${blocksPanel()}</details>`:blocksPanel()}</div></section>
-    <section class="fn-notes-section fn-chapter"><div class="fn-notes-aside"><p>A quick check-in captures what the watch can’t.</p></div>${inlineCheckin()}</section>`:''}
+    `:''}
+    ${detailed||kind==='treadmill'?`<section class="fn-notes-section fn-chapter"><div class="fn-notes-aside"><p>A quick check-in captures what the watch can’t.</p></div>${inlineCheckin()}</section>`:''}
     ${sourceNote()}
     <footer class="fn-session-footer"><a href="/training">Back to training ${icon('arrow')}</a><button class="text-button" data-action="source">Activity sources ${icon('layers')}</button></footer>
   </main>`;

@@ -517,3 +517,11 @@ distance includes the whole recorded run. Actual walking is reported
 separately. Store member run intent independently and let the coach compare
 it against observed intensity and feedback. Treat observed activity-load
 sums separately from Garmin's proprietary load estimates.
+
+## 16 December 2026 · Integrate the plan, recorded activity and background jobs
+
+Use the member's active Stride plan for the foundation view and weekly distance. Keep distance edits as versioned choices. Treat a same-day recording as a candidate, with explicit confirmation for feedback. Show all activities in the calendar while keeping monthly sport filters independent.
+
+Separate new or changed set notation from coaching. Store rule-based measurements and request a constrained review only under updated training consent. Keep a prior unit hint, with no prior text or personal notes. A model cannot invent a weight. Let the member see the saved measurements if review is unavailable.
+
+Use Postgres leases and one-time dispatch capabilities for Garmin and strength jobs so a tab is optional after enqueue. Preserve the member security boundary with a sealed short-lived Garmin access token. See [F26](features/F26_HYBRID_TRAINING.md).

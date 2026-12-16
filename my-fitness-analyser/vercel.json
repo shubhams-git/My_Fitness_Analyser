@@ -1,7 +1,9 @@
 {
   "regions": ["sin1"],
-  "functions": { "api/private.mjs": { "maxDuration": 300 }, "api/training-worker.mjs": { "maxDuration": 300 } },
+  "functions": { "api/garmin-worker.mjs": { "maxDuration": 300 }, "api/lift-worker.mjs": { "maxDuration": 120 }, "api/private.mjs": { "maxDuration": 300 }, "api/training-worker.mjs": { "maxDuration": 300 } },
   "rewrites": [
+    { "source": "/run-checkin.js", "destination": "/prototypes/run-checkin.js" },
+    { "source": "/hybrid-view.js", "destination": "/prototypes/hybrid-view.js" },
     { "source": "/arrival.css", "destination": "/prototypes/arrival.css" },
     { "source": "/arrival.js", "destination": "/prototypes/arrival.js" },
     { "source": "/activity-kind.js", "destination": "/prototypes/activity-kind.js" },

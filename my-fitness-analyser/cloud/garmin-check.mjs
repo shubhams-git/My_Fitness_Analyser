@@ -4,16 +4,17 @@ import { localDay } from './journal.mjs';
 import { CloudError } from './supabase.mjs';
 import { GarminKeyError } from './garmin-credentials.mjs';
 
-const checkInterval=600;
+const checkInterval=90;
+const historyInterval=12*3600000;
 const recoveryInterval=3600000;
 
-function publicStatus(job,{busy=false,retryIn=0}={}){
+export function publicStatus(job,{busy=false,retryIn=0}={}){
   const {status='checking',lastSuccessAt,changedAt,activityId,imported=0,updated=0}=job;
   return {status:busy?'checking':status,lastSuccessAt,changedAt,activityId,imported,updated,retryIn:busy?5:retryIn,
     more:busy||status==='checking'};
 }
 
-export async function checkGarmin(api,library,credentials,{force=false,clientFactory=key=>new GarminClient(key)}={}){
+export async function checkGarmin(api,library,credentials,{force=false,background=false,clientFactory=key=>new GarminClient(key)}={}){
   if(!credentials)throw new CloudError(409,'Connect Garmin in Account before syncing your account.');
   const acquired=await api.json('/rest/v1/rpc/claim_garmin_check',{method:'POST',body:{force_check:force}});
   const {claimId,job:previous}=acquired;
@@ -24,7 +25,8 @@ export async function checkGarmin(api,library,credentials,{force=false,clientFac
   if(force||!job.phase||started-Date.parse(job.startedAt)>recoveryInterval){
     job={status:'checking',phase:'activities',startedAt:new Date(started).toISOString(),imported:0,updated:0,
       recoveryAt:job.recoveryAt,lastSuccessAt:job.lastSuccessAt,changedAt:job.changedAt,failures:job.failures,
-      refreshRecovery:force};
+      refreshRecovery:force,historyAt:job.historyAt,
+      recentOnly:background&&!force&&!!job.historyAt&&started-job.historyAt<historyInterval};
   }
   try{
     const key=await credentials.read();
@@ -42,7 +44,7 @@ export async function checkGarmin(api,library,credentials,{force=false,clientFac
       delete job.phase;
     }else{
       const result=await syncGarminStep(library,key,{client,offset:job.offset,previousId:job.previousId,
-        hadFailures:Boolean(job.activityFailure)});
+        hadFailures:Boolean(job.activityFailure),background,recentOnly:!!job.recentOnly});
       job.imported+=result.imported;
       job.updated+=result.updated;
       job.activityId??=result.activityId;
@@ -57,8 +59,10 @@ export async function checkGarmin(api,library,credentials,{force=false,clientFac
         delete job.previousId;
         if(result.complete){
           job.lastSuccessAt=result.finishedAt;
-          // Publish the terminal check even if a previously committed batch's reply was lost.
-          job.changedAt=result.finishedAt;
+          if(!job.recentOnly)job.historyAt=Date.now();
+          // The full audit also reconciles a lost commit reply. Avoid
+          // invalidating all activity pages for each empty quick check.
+          if(!job.recentOnly||job.imported||job.updated)job.changedAt=result.finishedAt;
           if(job.refreshRecovery||!job.recoveryAt||started-job.recoveryAt>=recoveryInterval)job.phase='recovery';
         }else failure=result.failure??job.activityFailure??{status:'incomplete'};
         delete job.activityFailure;
@@ -75,7 +79,7 @@ export async function checkGarmin(api,library,credentials,{force=false,clientFac
       job.status=failure.status;
       job.failures=Math.min((job.failures??0)+1,8);
       retryIn=Math.max(failure.retryAfter||0,
-        failure.status==='reconnect'?3600:failure.status==='rate-limited'?300:Math.min(60*2**(job.failures-1),checkInterval));
+        failure.status==='reconnect'?3600:failure.status==='rate-limited'?300:Math.min(60*2**(job.failures-1),600));
       retryIn=Math.min(retryIn,86400);
     }else{
       job.status=job.phase?'checking':'current';

@@ -15,7 +15,7 @@ const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intel
   '20261118120000_analysis_model_fallbacks.sql', '20261119120000_training_recovery_consent.sql',
   '20261127120000_openrouter_analysis.sql', '20261127130000_openrouter_rotate_each_call.sql',
   '20261127140000_openrouter_coaching_brief.sql', '20261127150000_openrouter_coaching_retry.sql',
-  '20261203090000_training_ergo_credits.sql'];
+  '20261203090000_training_ergo_credits.sql', '20261216091000_hybrid_consent.sql'];
 
 test('Update Analysis rotates directly through configured keys on every explicit refresh', async () => {
   const keys = Array.from({ length: 10 }, (_, i) => 'fixture-key-' + (i + 1));
@@ -100,7 +100,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     }
     assert.ok(!url.endsWith('/key'), 'configured keys are sent directly without account metadata checks');
     if (url.endsWith('/endpoints')) return Response.json({ data: { endpoints: [
-      ...['nvidia', 'particle-ai/us', 'baidu'].map(tag => ({
+      ...['nvidia', 'meta', 'decart/fp4'].map(tag => ({
         tag, pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning','temperature']
       }))
     ] } });
@@ -125,7 +125,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       return Response.json({ error: { message: 'Daily free quota reached' } }, { status: 429 });
     if (scenario === 'fallback' && primary)
       return Response.json({ error: { metadata: { provider_name: 'Nvidia' } } }, { status: 429 });
-    return Response.json({ provider: primary ? 'Nvidia' : 'Particle AI', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
+    return Response.json({ provider: primary ? 'Nvidia' : 'Meta', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
       finish_reason: 'stop', message: { content: JSON.stringify(decision) }
     }] });
   };
@@ -148,7 +148,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     const initial = await route('ai-review', { method: 'POST' });
     assert.ok(initial.review.report.verdict);
     assert.equal(initial.canEnhance, false);
-    await route('ai-consent', { method: 'POST', body: { enabled: true, disclosureVersion: 'openrouter-training-v2' } });
+    await route('ai-consent', { method: 'POST', body: { enabled: true, disclosureVersion: 'openrouter-training-v3' } });
     const updated = await route('ai-review', { method: 'POST' });
     assert.equal(updated.review.fallback, 'recorded');
     assert.equal(updated.canEnhance, true);
@@ -166,7 +166,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     scenario = 'fallback';
     const recovered = await route('ai-review', { method: 'POST', enrich: true, body });
     assert.deepEqual(recovered.attempts.map(a => a.httpStatus), [429, 429, 200]);
-    assert.equal(recovered.model, 'particle-ai/particle-1:free');
+    assert.equal(recovered.model, 'meta/muse-ember-1.1:free');
     assert.equal((await route('ai-review')).review.model, recovered.model);
     assert.equal(requests, 5);
     scenario = 'quota';
@@ -179,13 +179,13 @@ test('Update Analysis rotates directly through configured keys on every explicit
     scenario='invalid';
     const invalid=await route('ai-review',{method:'POST',enrich:true,body});
     assert.equal(invalid.fallback,null);
-    assert.equal(invalid.model,'particle-ai/particle-1:free');
-    assert.deepEqual(invalid.attempts.map(a=>a.model),['nvidia/nemotron-3.5-super-vl:free','particle-ai/particle-1:free']);
+    assert.equal(invalid.model,'meta/muse-ember-1.1:free');
+    assert.deepEqual(invalid.attempts.map(a=>a.model),['nvidia/nemotron-3.5-super-vl:free','meta/muse-ember-1.1:free']);
     assert.equal(requests,18);
     const other = '22222222-2222-4222-8222-222222222222';
     await db.exec(`reset role;insert into fitness_owners values('${other}');set role authenticated;
       select set_config('request.jwt.claim.sub','${other}',false)`);
-    await db.query("select set_ai_preference(true,'openrouter-training-v2')");
+    await db.query("select set_ai_preference(true,'openrouter-training-v3')");
     const otherClaim = await api.json('/rest/v1/rpc/claim_openrouter_analysis', { body: {
       analysis_kind: 'training', consent_version: 1, target_key: body.evidenceHash
     } });
@@ -196,7 +196,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     } });
     assert.equal(stolenLease, null);
     unspentSlots++;
-    await db.query("select set_ai_preference(false,'openrouter-training-v2')");
+    await db.query("select set_ai_preference(false,'openrouter-training-v3')");
     const weight = await route('weight-ai', { method: 'POST' });
     assert.equal(weight.report.focus, 'coverage');
     assert.equal(weight.canEnhance, false);
@@ -230,7 +230,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       })]);
       assert.match(markup, /Enable Training sharing in AI settings to get a coaching brief.*?<\/p>/s);
       assert.match(markup, /Supporting evidence/);
-      assert.match(markup, /Log how each run felt for more useful analysis\.<\/p><button[^>]*>Update analysis<\/button>/);
+      assert.match(markup, /Save workouts and run check-ins to help personalise your brief\.<\/p><button[^>]*>Update analysis<\/button>/);
       assert.doesNotMatch(markup, /data-coaching-input="checkin"|Save check-in and update analysis/);
       assert.equal(requests, 18);
     } finally {
@@ -239,10 +239,10 @@ test('Update Analysis rotates directly through configured keys on every explicit
     scenario = '';
     env.AI_GATEWAY_API_KEY = 'inert-gateway-key';
     env.FITNESS_VERCEL_FREE_GATEWAY_VERIFIED = '1';
-    await db.query("select set_ai_preference(true,'openrouter-training-v2')");
+    await db.query("select set_ai_preference(true,'openrouter-training-v3')");
     await route('ai-review', { method: 'POST', enrich: true, body });
     assert.equal(ergoReads, 0, 'OpenRouter-only consent does not send evidence to Vercel');
-    await route('ai-consent', { method: 'POST', body: { enabled: true, disclosureVersion: 'training-vercel-openrouter-v1' } });
+    await route('ai-consent', { method: 'POST', body: { enabled: true, disclosureVersion: 'training-vercel-openrouter-v2' } });
     for (const [condition, reason] of [['removed', /free-credit eligibility/], ['exhausted', /cannot cover/],
       ['price', /current prices/], ['revoked', /401/], ['uncertain', /team/]]) {
       scenario = condition;
@@ -263,7 +263,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     assert.equal(requests, beforeErgo);
     // A different member's new lease sees the existing account-wide hold.
     await db.exec(`select set_config('request.jwt.claim.sub','${other}',false)`);
-    await db.query("select set_ai_preference(true,'training-vercel-openrouter-v1')");
+    await db.query("select set_ai_preference(true,'training-vercel-openrouter-v2')");
     const lease = (await db.query("select claim_openrouter_analysis('training',$1,2) as claim", [body.evidenceHash])).rows[0].claim.lease;
     unspentSlots++;
     const reserved = (await db.query('select reserve_training_ergo_credits($1,2,$2,0.05,0.05) as reserved', [body.evidenceHash, lease])).rows[0].reserved;

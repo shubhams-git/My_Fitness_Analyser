@@ -53,7 +53,8 @@ export function invalidateFor(url){
   if(pathname==='/api/garmin/sync'){invalidate(['training','activity','journal']);return;}
   if(route==='weigh-in'){invalidate(['journal']);return;}
   if(route==='strength-entry'||pathname==='/api/mass/commit'){invalidate(['journal','training']);return;}
-  if(route==='workouts'){invalidate(['workouts']);return;}
+  if(route==='workouts'){invalidate(['workouts','training']);return;}
+  if(route==='coaching-input'){invalidate(['training']);return;}
   if(route==='goals'){invalidate(['training','journal']);return;}
   if(route==='zones'){invalidate(['training','activity']);return;}
   invalidate(['training','activity']);
@@ -115,7 +116,7 @@ export async function privateResponse(url,options={}){
   const write=options.method&&options.method!=='GET';
   // A Garmin check usually only reads the provider. Publish cache changes from
   // the committed checkpoint, so a cooldown or another tab's lease is cheap.
-  const invalidateWrite=write&&!url.startsWith('/api/garmin/sync?');
+  const invalidateWrite=write&&!url.startsWith('/api/garmin/sync?')&&!url.includes('route=lift-sync');
   if(invalidateWrite)invalidateFor(url);
   const session=sessionVersion(),epoch=generation;
   const signal=options.signal?AbortSignal.any([options.signal,sessionRequests.signal]):sessionRequests.signal;
@@ -170,15 +171,19 @@ export function startGarminCheck({force=false}={}){
     publishGarmin({...garminState,status:'offline'});
     return;
   }
-  publishGarmin({...garminState,status:'checking'});
+  // Posting creates one member job. Polls are observers only, never the
+  // engine for the next batch. The database dispatches every continuation.
+  const observe=!force&&garminState?.pending===true&&garminState.status==='checking';
+  if(!observe)publishGarmin({...garminState,status:'checking',phase:'starting'});
   const signal=sessionRequests.signal;
-  garminRequest=privateJson('/api/garmin/sync?force='+Number(force),{method:'POST',signal}).then(next=>{
+  const path='/api/garmin/sync?force='+Number(force)+(observe?'&observe=1':'');
+  garminRequest=privateJson(path,{method:'POST',signal,keepalive:true}).then(next=>{
     const changed=next.changedAt&&next.changedAt!==garminState?.changedAt;
     if(changed)invalidateFor('/api/garmin/sync');
     publishGarmin(next);
     if(changed)dispatchEvent(new Event('mfa-garmin-saved'));
     if(next.status==='disconnected')garminEnabled=false;
-    return (next.retryIn??60)*1000;
+    return Math.max(1,next.retryIn??60)*1000;
   }).catch(error=>{
     if(signal.aborted||error.name==='AbortError')return;
     if(error.status===409){
@@ -197,7 +202,7 @@ export function startGarminCheck({force=false}={}){
 }
 
 export function resumeGarmin(){
-  if(garminState?.status==='offline'&&navigator.onLine)garminDue=0;
+  if(garminState?.status==='offline'&&navigator.onLine||garminState?.pending&&!document.hidden)garminDue=0;
   if(garminEnabled)startGarminCheck();
 }
 

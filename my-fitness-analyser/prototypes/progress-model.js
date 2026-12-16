@@ -85,10 +85,11 @@ export function recordedTraining(sessions,anchor){
     pace:comparableRunPaces(runs,{max:1})[0]||null};
 }
 
-export function progressModel(sessions, anchor, sport='run') {
+export function progressModel(sessions, anchor, sport='run',calendar=[]) {
   const selected=sessions.filter(s=>sport==='all'||(sport==='run'?s.run:(s.kind??(!s.run?'walk':null))===sport));
   const months=new Map();
   for(const s of selected){const key=monthKey(s.date);if(!months.has(key))months.set(key,[]);months.get(key).push(s);}
+  for(const {date} of calendar)if(date<=anchor&&!months.has(monthKey(date)))months.set(monthKey(date),[]);
   const current=monthKey(anchor);if(!months.has(current))months.set(current,[]);
   const monthly=[...months].sort(([a],[b])=>a.localeCompare(b)).map(([key,rows])=>{
     const [year,month]=key.split('-').map(Number),days=new Date(Date.UTC(year,month,0)).getUTCDate(),through=key===current?Number(anchor.slice(8)):days;

@@ -160,6 +160,50 @@ test('hosted Garmin retries a temporary 500 under its deadline and shares concur
   assert.equal(listCalls,2);
 });
 
+test('a new run commits before backfill, and a pending original retries without downloading the saved run again',async()=>{
+  const state=emptyLibrary(),downloads=[];
+  const activities=[125,124].map(activityId=>({activityId,startTimeLocal:'2026-11-29T11:00:00',
+    activityName:'Recorded run '+activityId,activityType:{typeKey:'running'}}));
+  let checkpoint={recoveryAt:Date.now(),historyAt:Date.now()},available=false;
+  const api={json:async (path,{body})=>{
+    if(path.endsWith('claim_garmin_check'))return {claimId:'claim',job:structuredClone(checkpoint)};
+    assert.ok(path.endsWith('finish_garmin_check'));
+    checkpoint=structuredClone(body.job);
+    return true;
+  }};
+  const clientFactory=()=>({
+    json:async path=>{
+      if(path.includes('search/activities'))return activities.slice(Number(new URL(path,'https://garmin.invalid').searchParams.get('start')));
+      const item=activities.find(a=>a.activityId===Number(path.split('/').at(-1)));
+      return {...detail,activityId:item.activityId,activityName:item.activityName};
+    },
+    request:async path=>{
+      const id=Number(path.split('/').at(-1));
+      downloads.push(id);
+      if(id===124&&!available)throw Object.assign(new Error('Missing original'),{status:404});
+      return zip(fit(id));
+    }
+  });
+  const library={garminSnapshot:async()=>({state:structuredClone(state)}),mutateGarmin:async fn=>fn(state)};
+  const step=()=>checkGarmin(api,library,{read:async()=>'synthetic'},{background:true,clientFactory});
+  const first=await step();
+  assert.deepEqual(downloads,[125]);
+  assert.equal(first.imported,1);
+  assert.ok(first.changedAt);
+  assert.equal(first.retryIn,0);
+  assert.equal(checkpoint.offset,1);
+  assert.equal(state.activities[first.activityId].provider.id,'125');
+  const pending=await step();
+  assert.equal(pending.status,'original-pending');
+  assert.equal(pending.retryIn,60);
+  available=true;
+  const done=await step();
+  assert.equal(done.status,'current');
+  assert.equal(done.retryIn,90);
+  assert.deepEqual(downloads,[125,124,124]);
+  assert.equal(Object.keys(state.activities).length,2);
+});
+
 test('a resumed hosted scan restarts when Garmin inserts an activity ahead of its checkpoint',async()=>{
   const activities=Array.from({length:20},(_,i)=>({activityId:200-i,startTimeLocal:'2026-11-29',activityType:{typeKey:'breathwork'}}));
   const offsets=[];

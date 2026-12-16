@@ -38,3 +38,49 @@
  .td-main .pr-month-tools select {font-size:1rem;padding-inline:5px}
  .td-main #pr-context {text-wrap:pretty}
 }
+
+.hy-strength{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);column-gap:clamp(20px,4vw,56px);margin:0 0 28px;padding:20px 0 8px;border-top:2px solid var(--color-accent);font-variant-numeric:tabular-nums}
+.hy-strength>*{min-width:0}
+.hy-strength .pr-panel-head{margin-bottom:14px}
+.hy-source{grid-column:1/-1;margin-top:12px;color:var(--color-muted);font-size:.85rem}
+.hy-source summary{padding:12px 0;cursor:pointer}
+.hy-bars button{display:grid;align-items:center;grid-template-columns:5.1rem 1fr 2.3rem;gap:8px;width:100%;min-height:48px;text-align:left;border:none;background:none;color:var(--color-muted);font:600 .85rem/1.4 var(--font-display);padding:0;border-bottom:1px solid var(--color-divider)}
+.hy-bars button:hover,.hy-bars button[aria-pressed=true]{color:var(--color-text)}
+.hy-bars button[aria-pressed=true] span{text-decoration:underline;text-decoration-color:var(--color-accent);text-underline-offset:5px}
+.hy-bars b{text-align:right;font:700 1.45rem var(--font-editorial)}
+.hy-bars svg{width:100%;height:16px;display:block;background:var(--color-raised)}
+.hy-bars rect{fill:var(--mark)}
+.hy-caption{margin:14px 0 0;font-size:.875rem;line-height:1.5;text-wrap:pretty}
+.hy-choose select{min-height:44px;font:500 1rem var(--font-body);color:var(--color-text);background:var(--color-surface);border:1px solid var(--color-border);border-radius:8px;width:100%;padding:6px 12px}
+.hy-latest{display:flex;align-items:baseline;gap:7px;font:600 .88rem var(--font-display);margin:10px 0}
+.hy-latest span{margin-left:auto;color:var(--color-muted)}
+.hy-latest strong{font:italic 700 2.6rem/1.2 var(--font-editorial)}
+.hy-points{display:flex;gap:6px;border-bottom:1px solid var(--color-divider);padding-bottom:6px}
+.hy-points a{display:grid;flex:1;max-width:6rem;min-width:0;grid-template-rows:auto 64px auto;text-decoration:none;color:var(--color-muted);text-align:center;gap:4px;font:600 .83rem/1.5 var(--font-display)}
+.hy-points small{font-size:.75rem}
+.hy-points a span{display:block;min-height:0;padding-inline:12%;fill:var(--color-heartRate)}
+.hy-points a:last-child span,.hy-points a:hover span{fill:var(--color-accent)}
+.hy-points a:last-child,.hy-points a:hover{color:var(--color-text)}
+.pr-calendar-panel .hy-week-key{gap:6px 12px}
+.pr-day-sessions strong{overflow-wrap:anywhere}
+@media(max-width:800px){
+ .hy-strength{grid-template-columns:minmax(0,1fr);gap:16px}
+ .hy-movement{padding-top:18px;border-top:1px solid var(--color-divider)}
+ .hy-source{margin-top:0}
+ .hy-points{gap:2px}
+ .hy-bars button{min-height:44px}
+ .hy-bars svg{height:13px}
+}
+
+.td-main #gym-history .hy-bars button svg,.td-main #gym-history .hy-points a svg{display:block;width:100%;max-width:none;stroke:none;fill:inherit;flex:none}
+.td-main #gym-history .hy-points a svg{height:100%}
+.td-main #gym-history .hy-bars button svg{height:16px}
+.td-main #gym-history .hy-bars button rect{fill:var(--mark);stroke:none}
+.td-main #gym-history .hy-points a rect{fill:var(--color-heartRate);stroke:none}
+.td-main #gym-history .hy-points a:last-child rect,.td-main #gym-history .hy-points a:hover rect{fill:var(--color-accent)}
+@media(max-width:650px){
+ .td-main .pr-jumps{display:flex;flex-wrap:wrap;gap:0 16px;justify-content:space-between;margin-bottom:0;border-bottom:0}
+ .td-main .pr-jumps a{font-size:.8125rem}
+ .td-main .pr-jumps:has(+.hy-strength){border-top:0}
+ .td-main[data-view=progress] .td-page-heading{gap:12px;margin-bottom:8px}
+}

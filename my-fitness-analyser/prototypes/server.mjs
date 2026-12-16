@@ -5,6 +5,7 @@ import { extname, resolve, relative, isAbsolute } from 'node:path';
 import { loadPrototypeData } from './data.mjs';
 import { LocalLibrary } from './library.mjs';
 import { GarminSync } from './garmin.mjs';
+import {joinRecords,projectHybrid} from '../cloud/hybrid.mjs';
 import {localWorkouts} from '../cloud/workouts.mjs';
 import { privateHandler,readBody } from '../cloud/handler.mjs';
 import { trainingDataset,mergeTrainingActivities } from './training-data.mjs';
@@ -49,7 +50,9 @@ const server=http.createServer(async(req,res)=>{
     }catch(e){json(400,{error:e.message});}return;
   }
   if(process.env.FITNESS_CLOUD_ENABLED==='1'&&pathname.startsWith('/api/')){const routes={'/api/mass/preview':'mass-preview','/api/mass/commit':'mass-commit','/api/data':'data','/api/training':'training','/api/journal':'journal','/api/import':'import','/api/feedback':'feedback','/api/restore':'restore','/api/export':'export','/api/garmin/sync':'sync'};if(routes[pathname])await privateHandler(req,res,routes[pathname]);else json(404,{error:'Not available'});return;}
-  if(pathname==='/api/training'&&req.method==='GET'){try{const saved=await library.read(),window=new URL(req.url,'http://localhost').searchParams.get('window')==='all'?'all':'90';json(200,{...trainingDataset(mergeTrainingActivities(data.activities,Object.values(saved.activities)),saved.feedback,{window}),lastSync:saved.garminSync?.lastSuccessAt||null,local:true});}catch{json(500,{error:'Your saved training record could not be read.'});}return;}
+  if(pathname==='/api/training'&&req.method==='GET'){try{const saved=await library.read(),window=new URL(req.url,'http://localhost').searchParams.get('window')==='all'?'all':'90';const dataset=trainingDataset(mergeTrainingActivities(data.activities,Object.values(saved.activities)),saved.feedback,{window});
+    const context=joinRecords(await workouts(),{anchor:dataset.anchor},{},true);
+    json(200,{...dataset,hybrid:projectHybrid(context,dataset),lastSync:saved.garminSync?.lastSuccessAt||null,local:true});}catch{json(500,{error:'Your saved training record could not be read.'});}return;}
   if(pathname==='/api/analysis/status'&&req.method==='GET'){try{json(200,await reviews.status());}catch{json(500,{error:'Analysis configuration could not be read.'});}return;}
   if(pathname==='/api/analysis/demo'&&req.method==='POST'){
     if(req.headers.origin!==`http://${req.headers.host}`){json(403,{error:'Open the local app to request a review.'});return;}

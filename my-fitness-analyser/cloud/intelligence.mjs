@@ -1,3 +1,4 @@
+import { loadTrainingContext } from './hybrid.mjs';
 import {CloudGoals} from './goals.mjs';
 import {MODEL_POLICY,modelRoute,generationConfig,routedGemini,geminiKeys,GEMINI_POOL_SIZE,sharedGeminiKey,structuredGeminiRequest} from './gemini-router.mjs';
 import {CloudZones} from './zones.mjs';
@@ -121,7 +122,19 @@ export class TrainingIntelligence {
  constructor(api,library,{env=process.env,fetcher=fetch,goals=new CloudGoals(api),zones=new CloudZones(api),wholeTraining=false,durable=false,decisionEvidence=false}={}){this.api=api;this.library=library;this.env=env;this.fetcher=fetcher;this.goals=goals;this.zones=zones;this.wholeTraining=wholeTraining;this.durable=durable;this.decisionEvidence=decisionEvidence;this.disclosure=wholeTraining?TRAINING_DISCLOSURE:DISCLOSURE;}
  preference(){return aiPreference(this.api,this.disclosure);}
  configured(){return geminiKeys(this.env).length===GEMINI_POOL_SIZE;}
- async context(){const [data,profiles,goals,zones]=await Promise.all([this.library.read(),this.api.json(`/rest/v1/fitness_profiles?owner_id=eq.${this.api.config.owner}&select=timezone`),this.goals.snapshot(),this.zones.snapshot()]);const anchor=localDay(profiles[0]?.timezone||'Australia/Sydney'),strengthEntries=this.wholeTraining?await recentStrength(this.api,anchor):null;const pack=coachingEvidence(data,{anchor,strengthEntries,includeRecovery:this.durable,zoneVersions:zones.versions,goalVersions:goals.versions,decisionEvidence:this.decisionEvidence}),model=(this.durable?TRAINING_ROUTE:modelRoute('run-coaching'))[0].model,policy=this.durable?TRAINING_JOB_POLICY:MODEL_POLICY,fingerprint=(hash,prompt=this.durable?COACH_PROMPT+'-fresh-knowledge':COACH_PROMPT)=>createHash('sha256').update(JSON.stringify([this.api.config.owner,hash,policy,model,prompt,COACH_SCHEMA])).digest('hex');return {pack,model,key:fingerprint(pack.hash),legacyKey:fingerprint(pack.legacyHash),previousPromptKey:fingerprint(pack.hash,PREVIOUS_COACH_PROMPT)};}
+ async context(){
+  // The account snapshot loads the plan too. Read just the goal versions here.
+  const [data,profiles,goalVersions,zones]=await Promise.all([
+   this.library.read(),this.api.json(`/rest/v1/fitness_profiles?owner_id=eq.${this.api.config.owner}&select=timezone`),
+   this.goals.versions ? this.goals.versions() : this.goals.snapshot().then(snapshot=>snapshot.versions),
+   this.zones.snapshot()
+  ]);
+  const anchor=localDay(profiles[0]?.timezone||'Australia/Sydney');
+  const [strengthEntries,hybrid]=await Promise.all([
+   this.wholeTraining?recentStrength(this.api,anchor):null,
+   this.decisionEvidence?loadTrainingContext(this.api,{anchor,goalVersions,event:data.coachingPreferences?.event??null}).catch(()=>null):null
+  ]);
+  const pack=coachingEvidence(data,{anchor,strengthEntries,includeRecovery:this.durable,zoneVersions:zones.versions,goalVersions:hybrid?.goalVersions??goalVersions,hybrid,decisionEvidence:this.decisionEvidence}),model=(this.durable?TRAINING_ROUTE:modelRoute('run-coaching'))[0].model,policy=this.durable?TRAINING_JOB_POLICY:MODEL_POLICY,fingerprint=(hash,prompt=this.durable?COACH_PROMPT+'-fresh-knowledge':COACH_PROMPT)=>createHash('sha256').update(JSON.stringify([this.api.config.owner,hash,policy,model,prompt,COACH_SCHEMA])).digest('hex');return {pack,model,key:fingerprint(pack.hash),legacyKey:fingerprint(pack.legacyHash),previousPromptKey:fingerprint(pack.hash,PREVIOUS_COACH_PROMPT)};}
  async saved(context){
   const path=`/rest/v1/analysis_reports?owner_id=eq.${this.api.config.owner}&status=eq.complete&order=created_at.desc`;
   const valid=rows=>rows.filter(r=>{try{

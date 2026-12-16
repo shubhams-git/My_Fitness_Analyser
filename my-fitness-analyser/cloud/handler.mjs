@@ -1,3 +1,5 @@
+import {loadTrainingContext,projectHybrid} from './hybrid.mjs';
+import {queueLifts,rpc} from './lift-records.mjs';
 import {cloudWorkouts} from './workouts.mjs';
 import {CloudGoals} from './goals.mjs';
 import { CloudZones } from './zones.mjs';
@@ -5,7 +7,7 @@ import { randomUUID,createHash } from 'node:crypto';
 import { CloudLibrary,CloudError,cloudConfig } from './supabase.mjs';
 import { acceptInvitation,authOptions,authorize,finishAuth,register,requireOrigin,signIn,signOut,startOAuth } from './auth.mjs';
 import { GarminCredentials } from './garmin-credentials.mjs';
-import { checkGarmin } from './garmin-check.mjs';
+import { queueGarmin } from './garmin-queue.mjs';
 import { trainingDataset } from '../prototypes/training-data.mjs';
 import { activityKind, recordedRunIntent } from '../prototypes/activity-kind.js';
 import { CloudJournal,journalProjection,localDay } from './journal.mjs';
@@ -52,7 +54,15 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     authTime=Math.round(performance.now()-started);
     if(request.method==='POST')requireOrigin(request,config);
     if(route==='workouts'&&['GET','POST'].includes(request.method)){
-      send(200,await cloudWorkouts(api,request.method==='POST'?await readBody(request):null));return;
+      const state=await cloudWorkouts(api,request.method==='POST'?await readBody(request):null);
+      if(request.method==='POST')await queueLifts(api,state,env).catch(()=>null);
+      send(200,state);return;
+    }
+    if(route==='lift-sync'&&request.method==='POST'){
+      send(200,await queueLifts(api,await cloudWorkouts(api),env));return;
+    }
+    if(route==='lift-sync'&&request.method==='GET'){
+      send(200,await rpc(api,'lift_status'));return;
     }
     const credentials=config.memberAccounts?new GarminCredentials(api,env.GARMIN_CREDENTIAL_ENCRYPTION_KEY):null;
     if(credentials&&route==='garmin-connection'&&request.method==='POST'){
@@ -94,7 +104,10 @@ export async function privateHandler(request,response,route,{configReader=cloudC
       const analysis=new RecordedAnalysis(api,kind,()=>engine.context(),{env,fetcher:analysisFetcher});
       const params=new URL(request.url,'https://app.invalid').searchParams;
       if(route.endsWith('-consent')){
-        send(200,request.method==='GET'?await analysis.preference():await analysis.setPreference(JSON.parse((await readBody(request,4096)).toString())));
+        const setting=request.method==='GET'?await analysis.preference():await analysis.setPreference(JSON.parse((await readBody(request,4096)).toString()));
+        if(kind==='training'&&request.method==='POST'&&setting.enabled)
+          await cloudWorkouts(api).then(state=>queueLifts(api,state,env)).catch(()=>null);
+        send(200,setting);
       }else if(request.method==='POST'&&params.get('enrich')==='1'){
         const body=JSON.parse((await readBody(request,4096)).toString());
         send(200,await analysis.enhance(body.evidenceHash));
@@ -159,11 +172,12 @@ export async function privateHandler(request,response,route,{configReader=cloudC
       const start=new Date(Date.parse(anchor)-13*86400000).toISOString().slice(0,10);
       const manual=snapshot.manualDays.filter(day=>day>=start&&day<=anchor),manualDays=new Set(manual);
       const strength=[...manual,...snapshot.importedDays.filter(day=>day>=start&&day<=anchor&&!manualDays.has(day))];
-      const dataset=trainingDataset(Object.values(activities),feedback,{window:trainingParams.get('window')==='all'?'all':'90',
-        anchor,goalVersions:snapshot.goals,garminGoals:true,light:true});
       const today=trainingParams.get('view')==='today';
+      const context=today&&api.token?await loadTrainingContext(api,{anchor,goalVersions:snapshot.goals}).catch(()=>null):null;
+      const dataset=trainingDataset(Object.values(activities),feedback,{window:trainingParams.get('window')==='all'?'all':'90',
+        anchor,goalVersions:context?.goalVersions??snapshot.goals,garminGoals:true,light:true});
       const latestSession=dataset.sessions.find(session=>session.run)??dataset.sessions[0]??null;
-      send(200,{...dataset,sessions:today?dataset.sessions.slice(0,4):dataset.sessions,latestSession,
+      send(200,{...dataset,...(context?.plan?{hybrid:projectHybrid(context,dataset,true)}:{}),sessions:today?dataset.sessions.slice(0,4):dataset.sessions,latestSession,
         journalStrength:{sessions:strength.length,days:new Set(strength).size},timezone,lastSync:legacy.lastSync??null,
         local:false,cloud:true,viewer:{id:api.user.id},garminConfigured:Boolean(credentials&&snapshot.garminConfigured)});return;
     }
@@ -172,9 +186,10 @@ export async function privateHandler(request,response,route,{configReader=cloudC
       const [data,profiles,goalVersions,zoneVersions,strength]=await Promise.all([library.read(),profile,new CloudGoals(api).versions(),new CloudZones(api).versions(),
         profile.then(rows=>recentStrength(api,localDay(rows[0]?.timezone||'Australia/Sydney'))).catch(()=>null)]);
       const timezone=profiles[0]?.timezone||'Australia/Sydney',anchor=localDay(timezone);
-      const dataset=trainingDataset(Object.values(data.activities),data.feedback,{goalVersions,zoneVersions,
+      const context=await loadTrainingContext(api,{anchor,goalVersions,event:data.coachingPreferences?.event??null}).catch(()=>null);
+      const dataset=trainingDataset(Object.values(data.activities),data.feedback,{goalVersions:context?.goalVersions??goalVersions,zoneVersions,
         window:new URL(request.url,'http://localhost').searchParams.get('window')==='all'?'all':'90',garminGoals:true,anchor});
-      send(200,{...dataset,journalStrength:strength&&{sessions:strength.length,days:new Set(strength.map(s=>s.date_key)).size},
+      send(200,{...dataset,...(context?.plan?{hybrid:projectHybrid(context,dataset)}:{}),journalStrength:strength&&{sessions:strength.length,days:new Set(strength.map(s=>s.date_key)).size},
         timezone,lastSync:data.garminSync?.lastSuccessAt||null,local:false,cloud:true,viewer:api.user,garminConfigured});return;
     }
     if(route==='data'&&request.method==='GET'){
@@ -190,6 +205,9 @@ export async function privateHandler(request,response,route,{configReader=cloudC
         return {id,title,date,sport,source,kind:activityKind(row),distance,timer,moving,elapsed,running};
       }):full;
       const feedback=activity?{[id]:{...data.feedback[id],intent:recordedRunIntent(data,id)}}:data.feedback;
+      if(activity&&params.get('checkin')==='1'){
+        send(200,{activity:{id:activity.id,date:activity.date},activityAliases:data.activityAliases,feedback,viewer:{id:api.user.id}});return;
+      }
       send(200,{mapTilerBrowserKey:env.MAPTILER_BROWSER_KEY?.trim()||null,zoneVersions,activities,activity,activityAliases:data.activityAliases,defaultId,feedback,viewer:api.user,mode:'private-training-record',localLibrary:true,cloudLibrary:true,importLimitMB:3.5,garmin:{...data.garminSync,configured:garminConfigured,running:false}});return;
     }
     if(route==='feedback'&&request.method==='POST'){const body=JSON.parse((await readBody(request,8192)).toString());send(200,await library.save(body?.id,body?.draft));return;}
@@ -197,7 +215,7 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     if(route==='restore'&&request.method==='POST'){send(200,await library.restore(JSON.parse((await readBody(request)).toString())));return;}
     if(route==='sync'&&request.method==='POST'){
       const params=new URL(request.url,'http://localhost').searchParams;
-      send(200,await checkGarmin(api,library,credentials,{force:params.get('force')==='1'}));return;
+      send(200,await queueGarmin(api,credentials,{force:params.get('force')==='1',observe:params.get('observe')==='1'}));return;
     }
     if(route==='export'&&request.method==='GET'){
       const data=await library.exportBackup(),key=`${api.config.owner}/exports/${randomUUID()}.json`;

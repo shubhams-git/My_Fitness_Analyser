@@ -16,14 +16,16 @@ const routeCache = new WeakMap();
 const ernieRoute = { model, provider, reasoning: { effort: 'low', exclude: true } };
 export const trainingRoutes = [
   { model: 'nvidia/nemotron-3.5-super-vl:free', provider: 'nvidia', providerName: 'Nvidia', reasoning: { max_tokens: 2500 } },
-  { model: 'particle-ai/particle-1:free', provider: 'particle-ai/us', providerName: 'Particle AI' },
-  { ...ernieRoute, providerName: 'Baidu' }
+  { model: 'meta/muse-ember-1.1:free', provider: 'meta', providerName: 'Meta' },
+  { model: 'z-ai/glm-5.3:free', provider: 'decart/fp4', providerName: 'Decart' }
 ];
+const hasTraining = ({ sessions, trainingPlan, otherWorkouts }) =>
+  Boolean(sessions.length || trainingPlan?.week?.length || trainingPlan?.recent?.length || otherWorkouts?.length);
 const trainingBudgetMs = 255000;
 const attemptBudgetMs = 150000;
 
 
-async function eligibleRoute(fetcher, signal, route = ernieRoute) {
+export async function eligibleRoute(fetcher, signal, route = ernieRoute) {
   const { model, provider, reasoning } = route;
   if (!routeCache.has(fetcher)) routeCache.set(fetcher, new Map());
   const cache = routeCache.get(fetcher);
@@ -37,8 +39,8 @@ async function eligibleRoute(fetcher, signal, route = ernieRoute) {
     return false;
   }
   const endpoints = (await response.json()).data?.endpoints;
-  const available = Array.isArray(endpoints) && endpoints.some(({ tag, pricing, supported_parameters, native_tools }) =>
-    tag === provider && !native_tools?.length && supported_parameters?.includes('structured_outputs') &&
+  const available = Array.isArray(endpoints) && endpoints.some(({ tag, status, pricing, supported_parameters, native_tools }) =>
+    tag === provider && (status == null || status === 0) && !native_tools?.length && supported_parameters?.includes('structured_outputs') &&
     (!route.providerName || supported_parameters?.includes('temperature')) &&
     (!reasoning || supported_parameters?.includes('reasoning')) && zero(pricing?.prompt) && zero(pricing?.completion) &&
     Object.entries(pricing).every(([field, price]) => field === 'discount' || zero(price)));
@@ -201,7 +203,8 @@ export class RecordedAnalysis {
     const ergoSharing = this.kind === 'training' && pref?.disclosure_version === ERGO_TRAINING_DISCLOSURE;
     return { enabled: ergoSharing || pref?.disclosure_version === this.disclosure ? pref.enabled : pref?.enabled === false ? false : null,
       revision: Number(pref?.revision ?? 0), disclosureVersion: this.ergoKey ? ERGO_TRAINING_DISCLOSURE : this.disclosure,
-      ...(this.kind === 'training' ? { ergoSharing: Boolean(ergoSharing && pref.enabled) } : {}) };
+      ...(this.kind === 'training' ? { ergoSharing: Boolean(ergoSharing && pref.enabled),
+        needsReview: Boolean(pref?.enabled && !ergoSharing && pref.disclosure_version !== this.disclosure) } : {}) };
   }
   async setPreference({ enabled, disclosureVersion } = {}) {
     if (typeof enabled !== 'boolean') throw new CloudError(400, 'Choose whether to allow AI sharing.');
@@ -213,11 +216,12 @@ export class RecordedAnalysis {
     return this.kind === 'training' ? { ...saved, ergoSharing: enabled && disclosure === ERGO_TRAINING_DISCLOSURE } : saved;
   }
   fingerprint(hash) {
-    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v8' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
+    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v9' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
   }
   async status({ settings = false, summary = false } = {}) {
     const consent = await this.preference().catch(() => ({ enabled: null, revision: 0, disclosureVersion: this.disclosure }));
     const base = { consent, configured: this.keys.length > 0, job: null,
+      ...(settings && this.kind === 'training' ? { routes: trainingRoutes.map(route => route.model) } : {}),
       ...(this.kind === 'training' && this.ergoKey ? { ergoConfigured: true } : {}) };
     if (settings || summary) return { ...base, review: null };
     const { pack } = await this.context();
@@ -229,7 +233,7 @@ export class RecordedAnalysis {
       const blocked = !this.keys.length ? 'OpenRouter is not configured on the server.'
         : consent.enabled !== true ? 'Enable Training sharing in AI settings to get a coaching brief.'
         : pack.content.coachingDecision === 'pain' ? 'The recorded discomfort check-in guides this brief.'
-        : !pack.content.sessions.length ? 'Add a recorded run to get a coaching brief.' : null;
+        : !hasTraining(pack.content) ? 'Add a workout or a plan to personalise your coaching brief.' : null;
       if (!blocked) {
         try {
           const saved = await this.api.json('/rest/v1/rpc/read_openrouter_coaching', { method: 'POST',
@@ -257,7 +261,7 @@ export class RecordedAnalysis {
       const { pack } = await this.context();
       if (pack.hash !== expectedHash) return stopped('Your training changed while preparing the brief. Update analysis again.');
       const task = this.kind === 'training' ? null : enrichmentRequest(this.kind, pack);
-      if (this.kind === 'training' ? !pack.content.sessions.length || pack.content.coachingDecision === 'pain' : !task.cards.length) return null;
+      if (this.kind === 'training' ? !hasTraining(pack.content) || pack.content.coachingDecision === 'pain' : !task.cards.length) return null;
       const args = { analysis_kind: this.kind, target_key: this.fingerprint(pack.hash), consent_version: consent.revision };
       const rpc = (name, body) => this.api.json('/rest/v1/rpc/' + name, { method: 'POST', body });
       const claim = await rpc('claim_openrouter_analysis', args);

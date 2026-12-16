@@ -10,10 +10,15 @@
 .zn-settings :is(input,select,button,a,summary):focus-visible,.zn-progress :is(button,a,summary):focus-visible,.zn-chart :is(a,summary):focus-visible{outline:3px solid var(--color-focus);outline-offset:3px}
 .zn-empty{max-width:52ch;color:var(--color-muted);line-height:1.65}
 .zn-form{max-width:680px}.zn-form fieldset{border:0;padding:0;margin:0;min-width:0}
-.zn-form-top{display:grid;grid-template-columns:1fr 1fr;gap:24px}
-.zn-form label{display:grid;gap:10px;font:500 .9375rem/1.5 var(--font-display)}
+.zn-form-top{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.zn-form label{display:grid;grid-template-columns:minmax(0,1fr);min-inline-size:0;align-content:end;gap:10px;font:500 .9375rem/1.5 var(--font-display)}
+/* WebKit date controls can otherwise expand the label's implicit grid column. */
+.zn-form :is(input:not([type=radio]),select){margin-inline:0;box-sizing:border-box;min-inline-size:0;max-inline-size:100%}
+.zn-form input[type=date]{-webkit-appearance:none;appearance:none;text-align:left;inline-size:100%}
+.zn-form input[type=date]::-webkit-date-and-time-value{min-width:0;text-align:left}
 .zn-form :is(input[type=text],input[type=date],select){box-sizing:border-box;width:100%;min-width:0;min-height:48px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface);color:var(--color-text);font:500 1rem/1.5 var(--font-display);padding:10px 12px;caret-color:var(--color-accent);color-scheme:dark}
 .zn-form select{padding-right:28px}.zn-form input[type=radio]{accent-color:var(--color-accent);width:20px;height:20px}
+.zn-form select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);background-repeat:no-repeat;background-size:6px 6px;background-position:right 18px center,right 12px center;padding-right:34px}
 .zn-form .zn-help,.zn-history p{font:.8125rem/1.6 var(--font-display);color:var(--color-muted);max-width:64ch;margin:12px 0}
 .zn-mode{display:flex;flex-wrap:wrap;gap:8px 24px;margin:20px 0}.zn-mode label{display:flex;align-items:center;min-height:44px;gap:12px;cursor:pointer}
 .zn-boundaries{margin:12px 0 24px}.zn-boundaries[hidden]{display:none}.zn-boundaries>p{margin:0 0 20px;max-width:52ch;color:var(--color-muted)}
@@ -55,6 +60,12 @@
 .goal-strip progress::-moz-progress-bar{background:var(--color-accent);border-radius:999px}
 @media(max-width:650px){.fn-app .goal-strip h2{font-size:1rem}.goal-strip a{font-size:.75rem}}
 .goal-tabs{flex-wrap:wrap}.zn-form [aria-invalid=true]{border-color:var(--color-danger)}
+.goal-source{margin-bottom:16px}
+.goal-source span{font:600 .875rem/1.5 var(--font-body);color:var(--color-accent)}
+.goal-source strong{display:block;margin:4px 0 8px;font:700 1.625rem/1.2 var(--font-editorial);font-variant-numeric:tabular-nums}
+.goal-source p{font:.9375rem/1.55 var(--font-body);color:var(--color-muted);margin:0}
+.goal-source+.zn-actions{flex-wrap:wrap}
+@media(max-width:600px){.zn-form-top{grid-template-columns:minmax(0,1fr)}.goal-tabs{column-gap:16px;row-gap:0}}
 @media(max-width:640px){.goal-pair{grid-template-columns:1fr;gap:8px}}
 
 .goal-chart-line{stroke:var(--color-positive);stroke-width:1;stroke-dasharray:5 4;opacity:.7}.jr-chart-frame text.goal-chart-label{fill:var(--color-positive)}

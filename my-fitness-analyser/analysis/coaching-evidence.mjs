@@ -1,4 +1,5 @@
 import { recordedRunIntent } from '../prototypes/activity-kind.js';
+import { appendHybridEvidence } from './hybrid-evidence.mjs';
 import { addCoachingDecisionEvidence } from './decision-evidence.mjs';
 import {appendGoalEvidence} from './goal-evidence.mjs';
 import {zoneShares,zoneAt,aggregateZones} from '../prototypes/zone-model.js';
@@ -78,7 +79,7 @@ export function* coachingViews(pack){
   yield {...pack,content};
  }
 }
-export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],goalVersions=[],strengthEntries=null,includeRecovery=false,decisionEvidence=false}={}){
+export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],goalVersions=[],strengthEntries=null,includeRecovery=false,decisionEvidence=false,hybrid=null}={}){
  const activities=Object.values(library.activities).filter(a=>!a.synthetic&&a.date>='2026-07-01'),wholeTraining=strengthEntries!==null;
  const data=trainingDataset(activities,library.feedback,{window:'all',anchor,zoneVersions,goalVersions,garminGoals:wholeTraining});
  const isMicro=s=>{
@@ -171,6 +172,7 @@ export function coachingEvidence(library,{anchor=calendarDay(),zoneVersions=[],g
   }
  }
  if(decisionEvidence)addCoachingDecisionEvidence(content,{library,data,anchor,selected,classifications,detailRuns,strengthEntries,add});
+ if(decisionEvidence)appendHybridEvidence(content,{hybrid,library,data,anchor,add});
  const hash=evidenceHash(content);
  const coachingSettings=decisionEvidence?{
   event:library.coachingPreferences?.event??null,hrSource:library.coachingPreferences?.hrSource??null

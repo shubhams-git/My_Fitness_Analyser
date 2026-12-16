@@ -18,6 +18,7 @@ export function coachingContent(review){
  if(!review||review.stale||!reportHasSupportedLimits(review.report,review.evidence.facts))return '';
  const {verdict,findings,charts,worthKnowing,insight}=review.report;
  const enrichment=review.enrichment;
+ const plan=review.evidence.trainingPlan, hybrid=plan?.phase==='hybrid';
  const facts=new Map(review.evidence.facts.map(f=>[f.id,f]));
  const absoluteChanges=/^openrouter-decision-v[123]$/.test(review.report.schemaVersion);
  const prose=text=>esc(insightText(text,review.evidence.facts,
@@ -49,11 +50,12 @@ export function coachingContent(review){
    const label=`Run ${i+1}${distance&&chart.type!=='distance'?' · '+formatFact(distance):''}`;
    return `<tr><th scope="row">${review.mapping[ref]?`<a href="/app.html?activity=${encodeURIComponent(review.mapping[ref])}">${esc(label)}</a>`:esc(label)}</th><td>${esc(value)}</td></tr>`;
   }).join('')}</tbody></table></details>`;
- return `${goal}<div class="ai-verdict">
+ const phase=plan?`<div class="ai-phase"><strong>${hybrid?'Strength & aerobic base':'Running block'}</strong>${facts.has('plan.required')?`<span>${esc(formatFact(facts.get('plan.completed')))} of ${esc(formatFact(facts.get('plan.required')))} required sessions confirmed this week</span>`:''}</div>`:'';
+ return `${phase}${hybrid?'':goal}<div class="ai-verdict">
    <h3 tabindex="-1">${prose(verdict.text)}</h3><p class="ai-explanation">${prose(verdict.explanation)}</p>
   </div>
   <div class="ai-next">
-   <h4><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M5 17 17 5M7 5h10v10"/></svg>For your next run</h4>
+   <h4><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M5 17 17 5M7 5h10v10"/></svg>${hybrid||review.evidence.coachingDecision==='pain'?'For your next session':'For your next run'}</h4>
    <p>${prose(verdict.nextAction)}</p>
    ${verdict.cue?`<p><strong>Decision cue</strong> ${prose(verdict.cue)}</p>`: ''}
   </div>
@@ -65,13 +67,46 @@ export function coachingContent(review){
     <p>${prose(f.explanation)}</p>${f.nextAction?`<p class="ai-action-line">${prose(f.nextAction)}</p>`:''}
     ${proof(f.factIds,f.headline)}</article>`).join('')}
   </details>`:''}
+  ${hybrid?goal:''}
   ${charts.map(comparison).join('')}
   ${enrichment?`<div class="ai-knowledge"><h4>Additional context</h4><p>${prose(enrichment.explanation)}</p><p>${prose(enrichment.nextCheck)}</p>${proof(enrichment.factIds,'Additional context')}<p>${esc(enrichment.worthKnowing)}</p></div>`:''}
-  <p class="ai-fine ai-credit">Updated ${esc(new Date(review.generatedAt).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}))} · ${review.model?(review.attempt?.gateway?'Ergo coaching':'OpenRouter coaching'):'Run record'}</p>`;
+  <p class="ai-fine ai-credit">Updated ${esc(new Date(review.generatedAt).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}))} · ${review.model?(review.attempt?.gateway?'Ergo coaching':'OpenRouter coaching'):'Training log'}</p>`;
 }
 
 const eventDate = new Intl.DateTimeFormat('en-AU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 export const heartRateSources = {wrist:'Wrist','chest strap':'Chest strap',mixed:'Mixed'};
+
+function trainingInputs(review,facts) {
+ const plan=review?.evidence?.trainingPlan;
+ const value=id=>formatFact(facts.get(id));
+ const row=(label,info,href,action)=>`<li class="ai-context-row"><div><strong>${esc(label)}</strong><span>${esc(info)}</span></div>${href?`<a href="${href}">${esc(action)}</a>`:''}</li>`;
+ const summaries=[];
+ if(plan){
+  const phase=plan.phase==='hybrid'?'Strength & aerobic base':'Running block';
+  summaries.push(row('Training focus',phase+(facts.has('plan.blockIn')?' · Running block in '+value('plan.blockIn'):''),'/training?view=workouts','View plan'));
+  const week=facts.has('plan.due')?value('plan.completed')+' of '+value('plan.due')+' required sessions through today confirmed':'No sessions scheduled';
+  const matches=facts.has('plan.recorded')?' · '+value('plan.recorded')+' awaiting confirmation':'';
+  summaries.push(row('This week',week+matches));
+  const details=value('plan.strength14d')+' completed strength sessions'+(facts.has('plan.sets14d')?' · '+value('plan.sets14d')+' checked sets in analysed workouts':'');
+  summaries.push(row('Strength · last 14 days',details));
+ }
+ if(facts.has('goal.weekly.target')||plan){
+   const target=facts.has('goal.weekly.target')?value('goal.weekly.target'):'No active goal';
+   const planned=facts.has('plan.running')?' · '+value('plan.running')+' scheduled by Stride':'';
+   summaries.push(row('Running goal',target+planned,'/account?goal=weekly-distance#goals','Edit goal'));
+ }
+ const recovery=[['sleepS','Sleep'],['overnightMs','Overnight HRV'],['stepCount','Steps']].map(([key,label])=>{
+  const prefix='wellness.'+key+'.',age=facts.get(prefix+'daysAgo')?.value;
+  if(age==null)return row(label,'No reading in the past 14 days');
+  const when=age===0?(key==='stepCount'?'so far today':'today'):age===1?'yesterday':age+' days ago';
+  const average=facts.has(prefix+'week')?' · '+value(prefix+'week')+' average over '+value(prefix+'samples'):'';
+  return row(label,value(prefix+'latest')+' '+when+average);
+ });
+ return `${summaries.length?`<ul>${summaries.join('')}</ul>`:''}
+  <h4>Recovery & movement</h4>
+  <p class="ai-input-note">Averages use available readings from the previous seven days. Today’s steps are still changing.</p>
+  <ul>${recovery.join('')}</ul><h4>Event & heart rate</h4>`;
+}
 
 export function coachingContext(review, settings={}){
  const {event,hrSource}=settings;
@@ -90,6 +125,7 @@ export function coachingContext(review, settings={}){
    <a href="/app.html?activity=${encodeURIComponent(mapping[ref])}&amp;edit=1#run-intent" aria-label="${selected?'Edit':'Add'} intent in the check-in for ${esc(label)}">${selected?'Edit intent':'Add intent'}</a></li>`;
  }).join('');
  return `<details class="ai-evidence ai-context"><summary>Coaching inputs</summary>
+  ${trainingInputs(review,facts)}
   <ul><li class="ai-context-row"><div><strong>Upcoming event</strong>${eventSummary?`${event.name?`<span>${esc(event.name)}</span>`:''}<span>${esc(eventSummary)}</span>`:'<span>No event set</span>'}</div>
    <a href="/account#upcoming-event">${event?'Edit event':'Add event'}</a></li>
   <li class="ai-context-row"><div><strong>Heart-rate source</strong><span>${esc(Object.hasOwn(heartRateSources,hrSource)?heartRateSources[hrSource]:'Unknown')}</span></div>

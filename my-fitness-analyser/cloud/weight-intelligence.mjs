@@ -32,7 +32,7 @@ export class WeightIntelligence {
   const response=await this.api.request('/rest/v1/rpc/training_worker_ready',{method:'POST',body:{}});
   return response.ok&&await response.json()===true;
  }
- async context(){const [data,goals]=await Promise.all([this.journal.dataset({window:'all'}),this.goals.snapshot()]),pack=weightEvidence(data,{goalVersions:goals.versions}),model=PRIMARY_GEMINI_MODEL.model;return {pack,model,key:createHash('sha256').update(JSON.stringify([this.api.config.owner,pack.hash,WEIGHT_MODEL_POLICY,WEIGHT_PROMPT,WEIGHT_SCHEMA])).digest('hex')};}
+ async context(){const [data,goals]=await Promise.all([this.journal.dataset({window:'all'}),this.goals.versions()]),pack=weightEvidence(data,{goalVersions:goals}),model=PRIMARY_GEMINI_MODEL.model;return {pack,model,key:createHash('sha256').update(JSON.stringify([this.api.config.owner,pack.hash,WEIGHT_MODEL_POLICY,WEIGHT_PROMPT,WEIGHT_SCHEMA])).digest('hex')};}
  async saved(context){const rows=await this.api.json(`/rest/v1/weight_analysis_reports?owner_id=eq.${this.api.config.owner}&status=eq.complete&order=created_at.desc&limit=5`);return rows.flatMap(row=>{
   try{
    if(row.schema_version!==WEIGHT_SCHEMA||![WEIGHT_PROMPT,'weight-coach-v5','weight-coach-v4','weight-coach-v3'].includes(row.prompt_version)||evidenceHash(row.evidence.content)!==row.evidence.hash)return [];

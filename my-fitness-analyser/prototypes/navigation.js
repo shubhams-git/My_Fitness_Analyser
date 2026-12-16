@@ -1,4 +1,4 @@
-import { logout,refreshView,resumeGarmin,signInPath,startGarminCheck,viewSnapshot } from './session.js';
+import { invalidateFor,privateJson,logout,refreshView,resumeGarmin,signInPath,startGarminCheck,viewSnapshot } from './session.js';
 
 const training=()=>import('./training.js').then(module=>module.mountTraining);
 const pages={
@@ -209,7 +209,11 @@ async function show(url,{key,restore,focus=false,force=false}={}){
       const pending=refreshView(latest.endpoint,latest.tag,{force:true,priority:'high'});
       if(current.updateToday)return current.updateToday(pending);
       return pending.then(next=>{
-        if(!content.signal.aborted&&latest.endpoint===readRoute(new URL(location.href))?.endpoint)refresh(next);
+        if(!content.signal.aborted&&latest.endpoint===readRoute(new URL(location.href))?.endpoint){
+          refresh(next);
+          if(route.view==='progress'&&!data.hybrid?.history?.some(r=>r.status==='queued'))watchLifts(next,content.signal);
+          data=next;
+        }
       }).catch(error=>{
         if(!content.signal.aborted&&error.name!=='AbortError')
           retry(sync,'Showing saved training.',current.updateGarmin,'Refresh');
@@ -219,8 +223,11 @@ async function show(url,{key,restore,focus=false,force=false}={}){
       root.querySelector('.ac-controls')?.append(document.querySelector('#account-controls').content.cloneNode(true));
       updateMotion();
     }
+    if(!data.local)void startLifts(data.viewer?.id||data.user?.id);
+    if(route.view==='progress')watchLifts(data,content.signal);
     current.ready=true;
-    if(data.garminConfigured||data.garmin?.configured&&(data.user?.id||data.viewer?.id))startGarminCheck();
+    if(!data.local&&(data.garminConfigured||data.garmin?.configured&&(data.user?.id||data.viewer?.id)||
+      route.view==='workouts'&&data.viewer?.id))startGarminCheck();
     if(reposition)position({...place,focus:place.focus||restoreHeading});
     return {root,sync};
   };
@@ -322,6 +329,41 @@ addEventListener('popstate',()=>{
   rememberVisit(document.activeElement?.closest('a[href]')?.getAttribute('href'));
   void show(new URL(location.href),{key,restore:scrollPositions.get(key),focus:true});
 });
+const liftsPath='/api/private?route=lift-sync';
+let liftOwner=null,checking=false;
+async function startLifts(owner){
+  if(!owner||owner===liftOwner||checking)return;
+  checking=true;
+  try{
+    const result=await privateJson(liftsPath,{method:'POST',keepalive:true,priority:'low'});
+    liftOwner=owner;
+    if(result.changed){
+      invalidateFor('/api/private?route=workouts');
+      if(active?.route.view==='progress')void active.updateGarmin?.();
+    }
+  }catch{/* Retry on next visit. Saved logs remain available. */}
+  finally{checking=false;}
+}
+function watchLifts(data,signal){
+  let previous=data.hybrid?.history?.filter(r=>r.status==='queued').length;
+  if(!previous||!data.cloud)return;
+  let last,timer;
+  const check=async()=>{
+    if(signal.aborted)return;
+    if(!document.hidden)try{
+      const status=await privateJson(liftsPath,{signal,priority:'low'});
+      if(signal.aborted)return;
+      if(previous!==status.pending||last&&last!==status.last){
+        invalidateFor(liftsPath);
+        await active?.updateGarmin?.();
+      }
+      previous=status.pending;last=status.last;
+    }catch{/* Cron continues if the browser goes offline. */}
+    if(!signal.aborted&&previous)timer=setTimeout(check,12000);
+  };
+  timer=setTimeout(check,6500);
+  signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+}
 function refreshVisibleTraining(){
   const current=active;
   if(document.hidden||!current?.updateToday||signOutDialog.open||

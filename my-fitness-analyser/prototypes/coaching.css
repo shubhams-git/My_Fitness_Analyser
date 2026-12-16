@@ -60,3 +60,11 @@
 .ai-context-row strong{font-size:.875rem;font-weight:650}
 .ai-context-row span{display:block;margin:0;color:var(--color-muted);font-size:.8125rem;overflow-wrap:anywhere}
 .ai-context-row a{display:inline-flex;align-items:center;min-height:44px;text-underline-offset:.25em;white-space:nowrap;font-size:.8125rem}
+.ai-phase{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem 1rem;padding-block:.75rem;margin-block:.75rem 1.125rem;border-block:1px solid var(--color-divider);font-size:.875rem;line-height:1.5}
+.ai-phase strong{font-weight:650;color:var(--color-accent)}
+.ai-phase span{font-size:.8125rem;color:var(--color-muted);font-variant-numeric:tabular-nums}
+.ai-space .ai-input-note,.ai-space .ai-models p{font-size:.8125rem;line-height:1.55;color:var(--color-muted);margin-block:.5rem .75rem}
+.ai-context-row{padding-block:.5rem;flex-wrap:wrap}
+.ai-context-row>div{flex:1 1 12rem;min-width:0}
+.ai-models{margin-bottom:1rem}
+.ai-models ul{padding-inline-start:1.2rem;overflow-wrap:anywhere;font-size:.8125rem;line-height:1.8}

@@ -1,5 +1,11 @@
 # Current state
 
+## 16 December 2026 · Hybrid training and background imports
+
+[F26](features/F26_HYBRID_TRAINING.md) integrates the Training brief, weekly goal, shared run check-in, strength trends and mixed calendar. Garmin and set review use private background queues. All three migrations have been applied to production. New AI work requires the updated member sharing choice. Historical plans, workout snapshots and consent records were preserved.
+
+Verification includes npm run check, npm run check:cloud, 223 passing prototype tests, and synthetic Chrome and WebKit checks. A physical Safari session and live authenticated provider delivery remain unverified.
+
 ## 16 December 2026 · Workout interface review
 
 [Impeccable review](docs/IMPECCABLE_REVIEW_2026-12-16.md) covers entry, navigation, training, activity history, progress, journal, settings and the workout lifecycle. [F25](features/F25_WORKOUTS.md) now has a dedicated navigation tab, a compact agenda, explicit partial finishes, per-device draft locations and focus restoration. No storage migration or change to member records. The QA matrix includes WebKit and Chromium, small and large screens, and enlarged text.
@@ -555,4 +561,4 @@ Work stays on master; no new branch for this increment.
 
 ## Next action
 
-Verify a mid-workout interruption, save and reload on a signed-in physical iPhone in Safari.
+Verify a fresh Garmin recording through app close and reopen on a signed-in physical iPhone in Safari.
