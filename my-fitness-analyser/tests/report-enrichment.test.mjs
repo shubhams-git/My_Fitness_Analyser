@@ -21,11 +21,11 @@ test('recorded report remains available for sparse runs, no readings, stable tre
   assert.match(taskFor('weight-stable').report.headline, /held broadly steady/);
 });
 
-test('only material outliers or measured coverage gaps become secondary observations', () => {
+test('secondary observations use material changes, measured rates and coverage', () => {
   const rise = taskFor('weight-isolated-rise');
   assert.equal(recordedEnrichment(rise).observation, 'dailyFluctuation');
-  assert.equal(recordedEnrichment(taskFor('weight-falling')), null);
-  assert.equal(recordedEnrichment(taskFor('weight-stable')), null);
+  assert.equal(recordedEnrichment(taskFor('weight-falling')).observation, 'recentWeightRate');
+  assert.equal(recordedEnrichment(taskFor('weight-stable')).observation, 'weightCoverage');
   const patchy = taskFor('training-patchy-recovery');
   assert.deepEqual(patchy.cards.map(card => card.id), ['weeklyVolume', 'recoveryCoverage']);
   assert.equal(recordedEnrichment(patchy).observation, 'recoveryCoverage');

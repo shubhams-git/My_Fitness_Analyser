@@ -76,3 +76,30 @@ outside this application do not participate in its Postgres holds.
 [Ergo provider catalog](https://vercel.com/ai-gateway/models/amazon/ergo-1.0)
 
 Verification results are recorded in STATE.md at the iteration boundary.
+
+## Analysis reliability · 18 December 2026
+
+The live OpenRouter endpoint catalog returned no endpoints for the former
+Journal Baidu model or the Training Meta fallback. The NVIDIA and Liquid free
+routes rejected synthetic requests with provider data collection denied.
+Decart served GLM 5.3 at zero cost with that policy. Low reasoning produced a
+validated Training brief in about 14 seconds. Vercel AI Gateway served a
+validated Ergo brief through Bedrock in about 28 seconds with a credit receipt.
+Journal selected a validated finding in about six seconds, and the lift worker
+validated a synthetic set response in about four seconds. These are synthetic
+measurements from one audit. [OpenRouter GLM 5.3](https://openrouter.ai/z-ai/glm-5.3:free) ·
+[OpenRouter routing options](https://openrouter.ai/docs/guides/routing/provider-selection) ·
+[Vercel Ergo](https://vercel.com/ai-gateway/models/amazon/ergo-1.0)
+
+Journal shares shortlisted findings, relative coverage and measured trends
+only with its existing independent opt-in. It restores a validated selection
+after reload. Both features check that the evidence still matches before
+saving. Concurrent refreshes share one active lease. A failed refresh keeps
+the last validated result for current evidence,
+or the recorded analysis when no model result is available. The browser
+continues an initiated update across in-app navigation. Lift review validates
+the model, provider, completion status and zero cost before interpreting the
+allowlisted set rows.
+
+Apply `20261218120000_analysis_refresh_leases.sql` before promoting this release.
+It adds Journal cache reads and makes refresh leases releasable.

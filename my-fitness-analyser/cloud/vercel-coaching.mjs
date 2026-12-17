@@ -98,7 +98,7 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
     if (preflight.aborted || !await allowed() || preflight.aborted)
       return finish('Training sharing changed or the Vercel safety check expired.');
 
-    const signal = AbortSignal.timeout(90000);
+    const signal = AbortSignal.timeout(48000);
     requestSent = true;
     const response = await fetcher(gateway + '/chat/completions', { ...options, method: 'POST', signal,
       headers: { ...auth, 'content-type': 'application/json' }, body });
@@ -110,6 +110,8 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
     attempt.outputTokens = tokenCount(result.usage?.completion_tokens);
     attempt.reasoningTokens = tokenCount(result.usage?.completion_tokens_details?.reasoning_tokens);
 
+    if (result.error || result.model !== ergoModel || choice?.finish_reason !== 'stop' || typeof choice.message?.content !== 'string')
+      return finish('Vercel Ergo did not return a complete response.');
     if (/^gen_[a-z0-9]+$/i.test(result.id ?? '')) {
       attempt.generationId = result.id;
       const receiptSignal = AbortSignal.timeout(10500);
@@ -122,7 +124,7 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
       }
       const usage = receipt?.data;
       if (usage?.id === result.id && usage.model === ergoModel && usage.provider_name === provider && usage.is_byok === false) {
-        attempt.inputTokens = tokenCount(usage.tokens_prompt) ?? attempt.inputTokens;
+        attempt.inputTokens ??= tokenCount(usage.native_tokens_prompt) ?? tokenCount(usage.tokens_prompt);
         attempt.reasoningTokens = tokenCount(usage.native_tokens_reasoning) ?? attempt.reasoningTokens;
         const completion = tokenCount(usage.tokens_completion);
         if (attempt.outputTokens === null && completion !== null && attempt.reasoningTokens !== null)
@@ -132,8 +134,6 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
     }
     if (attempt.creditCostUsd === null || attempt.creditCostUsd > maximum)
       return finish('Vercel did not confirm the expected system route and bounded credit cost.');
-    if (result.error || result.model !== ergoModel || choice?.finish_reason !== 'stop' || typeof choice.message?.content !== 'string')
-      return finish('Vercel Ergo did not return a complete response.');
     return finish(null, choice.message.content);
   } catch (error) {
     return finish(requestSent ? 'Vercel Ergo timed out or returned an unreadable response.' :

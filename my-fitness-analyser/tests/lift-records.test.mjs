@@ -120,7 +120,7 @@ test('the extractor sends only changed rows with a coded prior unit and refuses 
  const fetcher=async(url,opts)=>{
   if(url.endsWith('/endpoints'))return Response.json({data:{endpoints:[{tag:route.provider,pricing:{prompt:'0',completion:'0'},supported_parameters:['temperature','reasoning','structured_outputs']}]}});
   payload=JSON.parse(opts.body);
-  return Response.json({usage:{cost:0},model:route.model,provider:route.providerName,choices:[{message:{content:JSON.stringify({rows:[1,2].map(index=>({index,kind:'per-hand'}))})}}]});
+  return Response.json({usage:{cost:0},model:route.model,provider:route.providerName,choices:[{finish_reason:'stop',message:{content:JSON.stringify({rows:[1,2].map(index=>({index,kind:'per-hand'}))})}}]});
  };
  await reviewLift(api,{job:owner,nonce:other},{env,fetcher});
  assert.equal(payload.provider.data_collection,'deny');

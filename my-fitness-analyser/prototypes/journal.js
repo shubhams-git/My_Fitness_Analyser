@@ -14,6 +14,7 @@ const $$=selector=>root.querySelectorAll(selector);
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const api=privateJson;
 let data=initial,windowChoice=route.window,selection=lastPoint(initial),chart,preview,busy=false,shown=12,writingWeight=false;
+let insightNode,refreshInsight;
 function lastPoint(value){return Math.max(0,(value.trend?.points||value.points).length-1);}
 function graph(){const result=chartMarkup({data,selection,kg,day,width:innerWidth<1000?500:900});chart=result.geometry;return result.markup;}
 function updateCursor(announce=false){const point=chart?.points[selection];if(!point)return;
@@ -30,11 +31,20 @@ function render(){
  document.body.dataset.hasJournal=String(data.entries.length>0);
  if(signal.aborted)return;
  root.innerHTML=journalView({data,windowChoice,graph,entry:entryMarkup(data),kg,signed,day,escape,arrow,shown});
+ const insight=$('#weight-insight');
+ if(insight){
+  if(insightNode)insight.replaceWith(insightNode);
+  else{
+   insightNode=insight;
+   refreshInsight=mountWeightInsight({node:insight,data,request:api,signal});
+  }
+ }
  bind();
 }
 async function load(window=windowChoice){
  const next=await refreshView('/api/journal?window='+window,'journal',{force:true});
  if(signal.aborted)return;
+ const previousRevision=data.revision,previousDay=data.today;
  data=next;
  windowChoice=window;
  const url=new URL(location.href);
@@ -42,6 +52,7 @@ async function load(window=windowChoice){
  history.replaceState(history.state,'',url);
  selection=lastPoint(data);
  render();
+ if(next.revision!==previousRevision||next.today!==previousDay)void refreshInsight?.();
 }
 function error(message){const status=$('#import-error');if(status)status.textContent=message;}
 function notice(message){const node=$('#journal-status');if(!node||signal.aborted)return;node.textContent=message;node.tabIndex=-1;node.focus();}
@@ -71,7 +82,6 @@ function bind(){
   if(writingWeight)return;const restore=Boolean(button.dataset.restoreWeight),entry=(restore?data.removed:data.entries).find(r=>r.entryKey===(button.dataset.editWeight||button.dataset.restoreWeight)&&r.source==='manual');
   if(!entry)return;editWeight(entry,data);render();$('#quick-log').scrollIntoView({block:'center',behavior:reduced.matches?'instant':'smooth'});$('#weight-kg').focus({preventScroll:true});
  });
- mountWeightInsight({data,request:api});
  mountStrength({data,signal,request:api,onBusy:setBusy,refreshData:()=>api('/api/journal?window='+windowChoice),async onSaved(message){try{await load(windowChoice);notice(message);}catch{offerJournalRefresh(message);}}});
  mountWeightEntry({data,signal,request:api,onBusy:setBusy,onReset(){render();$('#weight-kg')?.focus({preventScroll:true});},refreshData:()=>api('/api/journal?window='+windowChoice),async onSaved(message){await load(windowChoice);notice(message);}});
  const svg=$('.jr-chart-frame svg');

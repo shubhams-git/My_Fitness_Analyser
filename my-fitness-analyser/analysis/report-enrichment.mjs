@@ -2,7 +2,7 @@ import Ajv from 'ajv';
 import { recordedTrainingReport } from './recorded-coaching.mjs';
 import { validateWeightReport, weightDirection, WEIGHT_SCHEMA } from './weight-contract.mjs';
 
-export const ENRICHMENT_VERSION = 'report-enrichment-v2';
+export const ENRICHMENT_VERSION = 'report-enrichment-v3';
 export const ENRICHMENT_INSTRUCTIONS = [
   'Select one secondary observation for a fitness report. The server authors all displayed text.',
   'Use the described evidence and lead to select the observation that would most improve the next decision.',
@@ -24,13 +24,16 @@ const actions = {
   inspectCoverage: 'Check which days have usable measurements before comparing the weeks.',
   compareWeeks: 'Compare your recent running volume with a typical block before changing it again.',
   recheckScale: 'Check whether the next weigh-in returns toward the trend.',
-  consistentWeighIn: 'Take your next weigh-in under your usual conditions.'
+  consistentWeighIn: 'Take your next weigh-in under your usual conditions.',
+  compareRecentTrend: 'Compare the next few readings with your recent trend.'
 };
 
 const measurementNotes = {
   weeklyVolume: 'Total distance can rise through more runs, longer runs, or both. Comparing run count with total distance helps distinguish those patterns.',
   recoveryCoverage: 'Averages describe the nights that were measured. When nights are missing, the average can differ from a complete week in either direction.',
-  dailyFluctuation: 'A smoothed trend responds to repeated shifts in readings. A single reading can move the trend slightly while still sitting well away from it.'
+  dailyFluctuation: 'A smoothed trend responds to repeated shifts in readings. A single reading can move the trend slightly while still sitting well away from it.',
+  recentWeightRate: 'This weekly rate uses observed pairs of readings at least a week apart. It can differ from the chart’s smoothed trend.',
+  weightCoverage: 'The chart can connect measured days to show a trend. Comparing periods is easier when each contains several actual readings.'
 };
 
 function observationCards(kind, pack, lead) {
@@ -71,6 +74,17 @@ function observationCards(kind, pack, lead) {
     add('dailyFluctuation', 'Your latest reading was {latest.scale}, ' + relation +
       ' the smoothed trend of {latest.trend}. The next reading can help show whether the difference persists.',
     ['latest.scale', 'latest.trend', 'latest.vsTrend', 'latest.change', 'recent.deviation'], ['recheckScale', 'consistentWeighIn']);
+  }
+  const rate = value('recent.weeklyRate');
+  if (Math.abs(rate) >= 0.1) {
+    add('recentWeightRate', 'Across recent readings, weight moved ' + (rate < 0 ? 'down' : 'up') +
+      ' at an estimated {recent.weeklyMagnitude}.',
+    ['recent.weeklyMagnitude'], ['compareRecentTrend']);
+  }
+  const days = value('recent.days');
+  if (days >= 4 && days < 14 && value('recent.span') >= 14) {
+    add('weightCoverage', 'The last 28-day window includes weigh-ins on {recent.days}.',
+      ['recent.days'], ['consistentWeighIn']);
   }
   return cards;
 }

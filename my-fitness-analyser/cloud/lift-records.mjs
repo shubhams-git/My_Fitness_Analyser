@@ -108,7 +108,7 @@ export function reconcile(value,input,output){
     if(set.kind!=='unknown')continue;
     if(pick.kind==='per-hand'&&/\b(db[s]?|dumbbells?|each|hand)\b/.test(load)&&!/[+\-/]/.test(load)){
       const values=nums(load);
-      if(values.length===2&&/\b[x×]\s*2$|^2\s*[x×]/.test(load)&&values.includes(2)){
+      if(values.length===2&&/(?:^|\s)[x×]\s*2$|^2\s*[x×]/.test(load)&&values.includes(2)){
         const kg=values.find(v=>v!==2)??2;
         if(kg>0&&kg<=200){set.kg=kg;set.kind='per-hand';}
       }

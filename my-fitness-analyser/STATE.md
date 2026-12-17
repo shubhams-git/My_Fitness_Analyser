@@ -1,5 +1,22 @@
 # Current state
 
+## 18 December 2026 · Journal, Training and lift AI reliability
+
+Journal saves its validated weight selection for current evidence and consent.
+Training uses Amazon Ergo through Vercel with approved free credits, with GLM
+5.3 through OpenRouter as the fallback. Journal and the lift worker use the
+same zero-priced, data-collection-denied OpenRouter route. Recorded analysis
+remains available during provider failures. In-app navigation preserves an
+initiated request, and the database rejects concurrent refresh claims.
+
+The foundation and cloud configuration checks and all 223 automated tests
+passed. Real provider tests validated synthetic Journal, Training and lift
+responses. Phone-sized Chromium verified navigation, reload and recovery using
+synthetic application data. See the [research and verification notes](features/F05-training-intelligence.md#analysis-reliability-18-december-2026).
+
+Next action is to verify the first signed-in production refresh on the owner's
+physical iPhone.
+
 ## 16 December 2026 · Hybrid training and background imports
 
 [F26](features/F26_HYBRID_TRAINING.md) integrates the Training brief, weekly goal, shared run check-in, strength trends and mixed calendar. Garmin and set review use private background queues. All three migrations have been applied to production. New AI work requires the updated member sharing choice. Historical plans, workout snapshots and consent records were preserved.

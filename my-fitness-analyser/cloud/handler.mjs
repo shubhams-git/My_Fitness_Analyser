@@ -50,7 +50,7 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     if(route==='logout'&&request.method==='POST'){await signOut(request,response,config);send(200,{signedOut:true});return;}
     const trainingParams=route==='training'&&request.method==='GET'?new URL(request.url||'/api/training','http://localhost').searchParams:null;
     const lightTraining=['today','sessions'].includes(trainingParams?.get('view'));
-    const api=await auth(request,response,config,{retryReads:route==='training',trainingSnapshot:lightTraining}),library=libraryFactory(api);
+    const api=await auth(request,response,config,{retryReads:['training','ai-review','weight-ai'].includes(route),trainingSnapshot:lightTraining}),library=libraryFactory(api);
     authTime=Math.round(performance.now()-started);
     if(request.method==='POST')requireOrigin(request,config);
     if(route==='workouts'&&['GET','POST'].includes(request.method)){
@@ -110,10 +110,10 @@ export async function privateHandler(request,response,route,{configReader=cloudC
         send(200,setting);
       }else if(request.method==='POST'&&params.get('enrich')==='1'){
         const body=JSON.parse((await readBody(request,4096)).toString());
-        send(200,await analysis.enhance(body.evidenceHash));
+        send(200,await analysis.enhance(body?.evidenceHash));
       }else{
         const state=await analysis.status({summary:params.get('view')==='job',settings:params.get('view')==='settings'});
-        send(200,kind==='weight'&&request.method==='POST'?{...state.review,canEnhance:state.canEnhance}:state);
+        send(200,kind==='weight'&&request.method==='POST'?{...state.review,canEnhance:state.canEnhance,blocked:state.blocked}:state);
       }
       return;
     }

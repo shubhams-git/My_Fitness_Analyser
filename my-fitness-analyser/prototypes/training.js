@@ -87,7 +87,7 @@ function render(){
  if(view==='today'){const target=$('#home-coach');if(target&&data.cloud){if(coachingRoot)target.replaceWith(coachingRoot);else{
   coachingRoot=target;
   void import('./coaching.js').then(({mountCoaching})=>{
-   if(!signal.aborted&&target.isConnected)void mountCoaching(target,{signal});
+   if(!signal.aborted&&target.isConnected)void mountCoaching(target,{signal,owner:data.viewer?.id});
   }).catch(()=>{
    if(signal.aborted||!target.isConnected)return;
    target.textContent='The coaching brief could not load. Reopen Training to try again.';

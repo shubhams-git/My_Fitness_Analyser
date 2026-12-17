@@ -108,12 +108,12 @@ test('legacy sharing cannot send a new hybrid packet, and strength-only weeks ca
  assert.equal(old.consent.needsReview,true);
  disclosure_version='openrouter-training-v3';
  assert.equal((await analysis.status()).canEnhance,true);
- assert.equal((await analysis.status({settings:true})).routes.length,3);
+ assert.deepEqual((await analysis.status({settings:true})).routes,trainingRoutes.map(route=>route.model));
 });
 
 test('provider preflight rejects a metered or offline endpoint',async()=>{
- const route=trainingRoutes[1];
- const check=(status,price)=>eligibleRoute(async()=>Response.json({data:{endpoints:[{tag:route.provider,status,pricing:{prompt:'0',completion:price},supported_parameters:['temperature','structured_outputs']}]}}),undefined,route);
+ const route=trainingRoutes[0];
+ const check=(status,price)=>eligibleRoute(async()=>Response.json({data:{endpoints:[{tag:route.provider,status,pricing:{prompt:'0',completion:price},supported_parameters:['temperature','reasoning','structured_outputs']}]}}),undefined,route);
  assert.equal(await check(0,'0'),true);
  assert.equal(await check(1,'0'),false);
  assert.equal(await check(0,'0.001'),false);

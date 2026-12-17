@@ -6,26 +6,23 @@ import { CloudError } from './supabase.mjs';
 import { requestErgo } from './vercel-coaching.mjs';
 
 const root = 'https://openrouter.ai/api/v1';
-const model = 'baidu/ernie-5.5-flash-preview:free';
-const provider = 'baidu';
-const policy = { only: [provider], allow_fallbacks: false, require_parameters: true,
-  max_price: { prompt: 0, completion: 0, request: 0 } };
+export const freeProvider = route => ({ only: [route.provider], allow_fallbacks: false, require_parameters: true,
+  data_collection: 'deny', max_price: { prompt: 0, completion: 0, request: 0 } });
 const zero = value => value === 0 || typeof value === 'string' && /^0+(?:\.0+)?$/.test(value);
 const routeCache = new WeakMap();
 
-const ernieRoute = { model, provider, reasoning: { effort: 'low', exclude: true } };
-export const trainingRoutes = [
-  { model: 'nvidia/nemotron-3.5-super-vl:free', provider: 'nvidia', providerName: 'Nvidia', reasoning: { max_tokens: 2500 } },
-  { model: 'meta/muse-ember-1.1:free', provider: 'meta', providerName: 'Meta' },
-  { model: 'z-ai/glm-5.3:free', provider: 'decart/fp4', providerName: 'Decart' }
-];
+export const glmRoute = { model: 'z-ai/glm-5.3:free', provider: 'decart/fp4', providerName: 'Decart',
+  reasoning: { effort: 'low', exclude: true } };
+export const trainingRoutes = [glmRoute];
+// Keep previously validated briefs readable after changing inference routes.
+const coachingCacheVersion = ['coaching-decision-v9', 'nvidia/nemotron-3.5-super-vl:free'];
 const hasTraining = ({ sessions, trainingPlan, otherWorkouts }) =>
   Boolean(sessions.length || trainingPlan?.week?.length || trainingPlan?.recent?.length || otherWorkouts?.length);
-const trainingBudgetMs = 255000;
-const attemptBudgetMs = 150000;
+const trainingBudgetMs = 110000;
+const attemptBudgetMs = 45000;
 
 
-export async function eligibleRoute(fetcher, signal, route = ernieRoute) {
+export async function eligibleRoute(fetcher, signal, route = glmRoute) {
   const { model, provider, reasoning } = route;
   if (!routeCache.has(fetcher)) routeCache.set(fetcher, new Map());
   const cache = routeCache.get(fetcher);
@@ -48,33 +45,43 @@ export async function eligibleRoute(fetcher, signal, route = ernieRoute) {
   return available;
 }
 
-async function select(task, key, fetcher, allowed) {
-  const signal = AbortSignal.timeout(8000);
-  if (!await eligibleRoute(fetcher, signal) || !await allowed() || signal.aborted) return null;
+export function freeCompletion(result, route) {
+  const choice = result?.choices?.[0];
+  return !result?.error && !choice?.error && choice?.finish_reason === 'stop' &&
+    result.model === route.model && typeof result.provider === 'string' &&
+    result.provider.toLowerCase() === route.providerName.toLowerCase() && zero(result.usage?.cost) &&
+    typeof choice.message?.content === 'string' ? choice.message.content : null;
+}
+
+export function weightSelectionPayload(task) {
   const schema = { type: 'object', additionalProperties: false, required: ['observation', 'action'], properties: {
-    observation: { type: 'string', enum: ['skip', ...task.cards.map(card => card.id)] },
-    action: { type: 'string', enum: ['', ...new Set(task.cards.flatMap(card => Object.keys(card.actions)))] }
+    observation: { type: 'string', enum: task.cards.map(card => card.id) },
+    action: { type: 'string', enum: [...new Set(task.cards.flatMap(card => Object.keys(card.actions)))] }
   } };
+  return { model: glmRoute.model, provider: freeProvider(glmRoute), reasoning: glmRoute.reasoning, max_tokens: 1024,
+    messages: [
+      { role: 'system', content: ENRICHMENT_INSTRUCTIONS + ' The available cards have already been screened for relevance. Choose the most useful card and one of its listed actions.' },
+      { role: 'user', content: JSON.stringify(task.input) }
+    ],
+    response_format: { type: 'json_schema', json_schema: { name: 'fitness_report', strict: true, schema } }
+  };
+}
+
+async function select(task, key, fetcher, allowed, signal) {
+  if (!await eligibleRoute(fetcher, AbortSignal.any([signal, AbortSignal.timeout(5000)])) || !await allowed() || signal.aborted)
+    return { error: 'The free Journal model is unavailable.' };
   const response = await fetcher(root + '/chat/completions', {
     method: 'POST', redirect: 'error', signal,
     headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
-    body: JSON.stringify({ model, provider: policy, reasoning: { effort: 'low', exclude: true }, max_tokens: 1200,
-      messages: [
-        { role: 'system', content: ENRICHMENT_INSTRUCTIONS +
-          ' First address any material recovery-coverage gap. Return only JSON matching ' + JSON.stringify(schema) },
-        { role: 'user', content: JSON.stringify({ ...task.input, cards: task.cards.toReversed() }) }
-      ],
-      response_format: { type: 'json_schema', json_schema: { name: 'fitness_report', strict: true, schema } }
-    })
+    body: JSON.stringify(weightSelectionPayload(task))
   });
-  if (!response.ok) return null;
-  const result = await response.json();
-  const choice = result.choices?.[0];
-  if (result.error || result.provider !== 'Baidu' || result.model !== model || !zero(result.usage?.cost) ||
-      choice?.error || choice?.finish_reason !== 'stop') return null;
-  const selection = JSON.parse(choice.message.content);
-  assembleEnrichment(selection, task);
-  return selection;
+  if (!response.ok) return coachingHttpError(response);
+  const content = freeCompletion(await response.json(), glmRoute);
+  try {
+    const selection = JSON.parse(content);
+    if (assembleEnrichment(selection, task)) return { selection };
+  } catch { /* Preserve the saved or recorded insight on invalid output. */ }
+  return { error: 'The model did not return a valid weight insight.' };
 }
 
 const coachingFailure = {
@@ -99,9 +106,9 @@ async function coachingHttpError(response) {
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 
 export function coachingPayload(pack, route = trainingRoutes[0], { uncapped = false } = {}) {
-  const { model, provider, reasoning } = route;
+  const { model, reasoning } = route;
   const { input, facts } = providerEvidence(pack.content);
-  const payload = { model, provider: { ...policy, only: [provider] }, temperature: 0.3,
+  const payload = { model, provider: freeProvider(route), temperature: 0.3,
     ...(!uncapped ? { max_tokens: 8192 } : {}), ...(reasoning ? { reasoning } : {}),
     messages: [
       { role: 'system', content: decisionPrompt },
@@ -113,7 +120,7 @@ export function coachingPayload(pack, route = trainingRoutes[0], { uncapped = fa
 }
 
 export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[0], timeout = attemptBudgetMs, options) {
-  const { model, provider, providerName } = route;
+  const { model } = route;
   const { payload, facts } = coachingPayload(pack, route, options);
   const attempt = { model, inputTokens: null, outputTokens: null, elapsedMs: null, httpStatus: null };
   const started = performance.now();
@@ -138,8 +145,6 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
       });
       attempt.httpStatus = response.status;
       if (!response.ok) {
-        if (response.status === 404 || response.status === 410)
-          routeCache.get(fetcher)?.set(model + '/' + provider, { available: false, expires: Date.now() + 300000 });
         const { error, keyLimited } = await coachingHttpError(response);
         return { ...failed(error), keyLimited };
       }
@@ -154,12 +159,11 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
       }
       const choice = result.choices?.[0];
       if (result.error || choice?.error) return failed('OpenRouter reported a provider error.');
-      if (result.provider !== providerName || result.model !== model || !zero(result.usage?.cost))
-        return failed('OpenRouter did not confirm the expected free model and provider.');
       if (choice?.finish_reason !== 'stop') return failed('The model stopped before completing the brief.');
+      const draft = freeCompletion(result, route);
+      if (draft === null) return failed('OpenRouter did not confirm the expected free model, provider and response.');
       try {
         let decoded;
-        const draft = choice?.message?.content;
         rejectedDraft = typeof draft === 'string' && draft.length <= 12000 ? draft : undefined;
         try { decoded = JSON.parse(draft); }
         catch { throw new Error('Return a single valid JSON object.'); }
@@ -190,8 +194,7 @@ export class RecordedAnalysis {
     this.api = api;
     this.kind = kind;
     this.context = context;
-    this.keys = [...new Set(Array.from({ length: 10 }, (_, index) =>
-      env[index === 0 ? 'OPENROUTER_API_KEY' : 'OPENROUTER_API_KEY_' + (index + 1)]?.trim()).filter(Boolean))];
+    this.keys = openRouterKeys(env);
     this.fetcher = fetcher;
     this.disclosure = OPENROUTER_DISCLOSURE[kind];
     if (kind === 'training' && env.FITNESS_VERCEL_FREE_GATEWAY_VERIFIED === '1')
@@ -216,12 +219,16 @@ export class RecordedAnalysis {
     return this.kind === 'training' ? { ...saved, ergoSharing: enabled && disclosure === ERGO_TRAINING_DISCLOSURE } : saved;
   }
   fingerprint(hash) {
-    return createHash('sha256').update(JSON.stringify([hash, this.kind === 'training' ? 'coaching-decision-v9' : ENRICHMENT_VERSION, this.kind === 'training' ? trainingRoutes[0].model : model])).digest('hex');
+    const version = this.kind === 'training' ? coachingCacheVersion : [ENRICHMENT_VERSION];
+    return createHash('sha256').update(JSON.stringify([hash, ...version])).digest('hex');
+  }
+  rpc(name, body) {
+    return this.api.json('/rest/v1/rpc/' + name, { method: 'POST', body });
   }
   async status({ settings = false, summary = false } = {}) {
     const consent = await this.preference().catch(() => ({ enabled: null, revision: 0, disclosureVersion: this.disclosure }));
-    const base = { consent, configured: this.keys.length > 0, job: null,
-      ...(settings && this.kind === 'training' ? { routes: trainingRoutes.map(route => route.model) } : {}),
+    const base = { consent, configured: Boolean(this.keys.length || this.ergoKey), job: null,
+      ...(settings && this.kind === 'training' ? { routes: this.keys.length ? trainingRoutes.map(route => route.model) : [] } : {}),
       ...(this.kind === 'training' && this.ergoKey ? { ergoConfigured: true } : {}) };
     if (settings || summary) return { ...base, review: null };
     const { pack } = await this.context();
@@ -230,14 +237,15 @@ export class RecordedAnalysis {
       generatedAt: new Date().toISOString(), model: null, stale: false, fallback: 'recorded',
       enrichment: task ? recordedEnrichment(task) : null };
     if (this.kind === 'training') {
-      const blocked = !this.keys.length ? 'OpenRouter is not configured on the server.'
+      const blocked = !base.configured ? 'Training AI is unavailable. Your recorded brief is up to date.'
         : consent.enabled !== true ? 'Enable Training sharing in AI settings to get a coaching brief.'
         : pack.content.coachingDecision === 'pain' ? 'The recorded discomfort check-in guides this brief.'
-        : !hasTraining(pack.content) ? 'Add a workout or a plan to personalise your coaching brief.' : null;
-      if (!blocked) {
+        : !hasTraining(pack.content) ? 'Add a workout or a plan to personalise your coaching brief.'
+        : !this.keys.length && !consent.ergoSharing ? 'Allow Ergo sharing in AI settings to get a coaching brief.' : null;
+      if (consent.enabled === true && pack.content.coachingDecision !== 'pain' && hasTraining(pack.content)) {
         try {
-          const saved = await this.api.json('/rest/v1/rpc/read_openrouter_coaching', { method: 'POST',
-            body: { target_key: this.fingerprint(pack.hash), consent_version: consent.revision } });
+          const saved = await this.rpc('read_openrouter_coaching',
+            { target_key: this.fingerprint(pack.hash), consent_version: consent.revision });
           if (saved?.decision) {
             const { facts } = providerEvidence(pack.content);
             const decision = validateDecision(saved.decision, facts, pack.content.coachingDecision);
@@ -249,39 +257,57 @@ export class RecordedAnalysis {
       }
       return { ...base, review, canEnhance: !blocked, blocked, coachingSettings: pack.coachingSettings };
     }
-    return { ...base, review, canEnhance: Boolean(this.keys.length && consent.enabled && task.cards.length),
-      runs: pack.content.sessions?.length, recordedDays: pack.content.observations?.length };
+    if (consent.enabled === true && task.cards.length) {
+      try {
+        const saved = await this.rpc('read_openrouter_weight',
+          { target_key: this.fingerprint(pack.hash), consent_version: consent.revision });
+        const enrichment = saved?.selection && assembleEnrichment(saved.selection, task);
+        if (enrichment) Object.assign(review, { enrichment, model: saved.model, generatedAt: saved.generatedAt, fallback: null });
+      } catch { /* The recorded insight remains usable. */ }
+    }
+    const blocked = !task.cards.length ? 'Your recorded insight is up to date. Add more recent readings for AI analysis.'
+      : !base.configured ? 'Journal AI is unavailable. Your recorded insight is up to date.'
+      : consent.enabled !== true ? 'Allow weight sharing in AI settings to get an AI-selected insight.' : null;
+    return { ...base, review, canEnhance: !blocked, blocked, recordedDays: pack.content.observations?.length };
   }
   async enhance(expectedHash) {
-    const stopped = error => this.kind === 'training' ? { evidenceHash: expectedHash, attempt: { error } } : null;
+    const subject = this.kind === 'training' ? 'training' : 'weight';
+    const stopped = error => ({ evidenceHash: expectedHash, attempt: { error } });
+    let leaseArgs, published = false;
     try {
-      if (!this.keys.length || !/^[a-f0-9]{64}$/.test(expectedHash || '')) return null;
+      if (!/^[a-f0-9]{64}$/.test(expectedHash || '')) throw new CloudError(400, 'Refresh the analysis from your record.');
       const consent = await this.preference();
-      if (consent.enabled !== true) return stopped('Enable Training sharing in AI settings to get a coaching brief.');
+      const useErgo = this.ergoKey && consent.ergoSharing;
+      if (consent.enabled !== true) return stopped('Allow ' + subject + ' sharing in AI settings first.');
+      if (!this.keys.length && !useErgo) return stopped('AI analysis is currently unavailable.');
       const { pack } = await this.context();
-      if (pack.hash !== expectedHash) return stopped('Your training changed while preparing the brief. Update analysis again.');
+      if (pack.hash !== expectedHash) return stopped('Your ' + subject + ' record changed. Try the update again.');
       const task = this.kind === 'training' ? null : enrichmentRequest(this.kind, pack);
       if (this.kind === 'training' ? !hasTraining(pack.content) || pack.content.coachingDecision === 'pain' : !task.cards.length) return null;
       const args = { analysis_kind: this.kind, target_key: this.fingerprint(pack.hash), consent_version: consent.revision };
-      const rpc = (name, body) => this.api.json('/rest/v1/rpc/' + name, { method: 'POST', body });
-      const claim = await rpc('claim_openrouter_analysis', args);
+      const claim = await this.rpc('claim_openrouter_analysis', args);
+      if (claim?.busy) return stopped('An analysis is already running. The result will be available when it finishes.');
+      if (!claim?.lease || !Number.isSafeInteger(claim.slot) || claim.slot < 0)
+        return stopped('The server could not start an analysis. Try again.');
+      leaseArgs = { ...args, lease_id: claim.lease };
       const allowed = async () => {
         const pref = await this.preference();
         return pref.enabled === true && pref.revision === consent.revision;
       };
+      const nextSlot = () => this.rpc('next_openrouter_coaching_slot', {
+        target_key: args.target_key, consent_version: args.consent_version, lease_id: claim.lease
+      });
+      const sameEvidence = async () => (await this.context()).pack.hash === pack.hash;
       if (this.kind === 'training') {
-        if (!claim?.lease || !Number.isSafeInteger(claim.slot) || claim.slot < 0)
-          return stopped('The server could not reserve an OpenRouter request. Update analysis to try again.');
         const attempts = [];
-        const excluded = new Set();
         const deadline = performance.now() + trainingBudgetMs;
         let slot = claim.slot;
         let result;
-        if (this.ergoKey && consent.ergoSharing) {
+        if (useErgo) {
           const { payload, facts } = coachingPayload(pack);
           const { attempt, content } = await requestErgo({ key: this.ergoKey, billingVerified: true, fetcher: this.fetcher,
-            allowed, messages: payload.messages, responseFormat: payload.response_format,
-            reserve: (available, maximum) => rpc('reserve_training_ergo_credits', { target_key: args.target_key,
+            allowed, messages: payload.messages, responseFormat: payload.response_format, maxTokens: 8192, reasoning: 'low',
+            reserve: (available, maximum) => this.rpc('reserve_training_ergo_credits', { target_key: args.target_key,
               consent_version: args.consent_version, lease_id: claim.lease, available_usd: available, maximum_usd: maximum }) });
           attempts.push(attempt);
           if (content !== undefined) {
@@ -291,50 +317,49 @@ export class RecordedAnalysis {
             } catch { attempt.error = 'Vercel Ergo returned an invalid coaching brief.'; }
           }
         }
-        routes: for (const route of result?.report ? [] : trainingRoutes) {
-          while (excluded.size < this.keys.length) {
-            const remaining = Math.floor(deadline - performance.now());
-            if (remaining < 1000 || !await allowed()) break routes;
-            const index = slot % this.keys.length;
-            if (!excluded.has(index)) {
-              result = await coach(pack, this.keys[index], this.fetcher, allowed, route, Math.min(attemptBudgetMs, remaining));
-              attempts.push(result.attempt);
-              if (result.report) break routes;
-              if (result.keyLimited) excluded.add(index);
-              else break;
-            }
-            if (excluded.size === this.keys.length) break routes;
-            slot = await rpc('next_openrouter_coaching_slot', { target_key: args.target_key,
-              consent_version: args.consent_version, lease_id: claim.lease });
-            if (!Number.isSafeInteger(slot) || slot < 0) break routes;
-          }
-          if (excluded.size === this.keys.length) break;
-          slot = await rpc('next_openrouter_coaching_slot', { target_key: args.target_key,
-            consent_version: args.consent_version, lease_id: claim.lease });
-          if (!Number.isSafeInteger(slot) || slot < 0) break;
+        const triedSlots = new Set();
+        while (!result?.report && triedSlots.size < this.keys.length) {
+          const remaining = Math.floor(deadline - performance.now());
+          if (remaining < 1000 || !Number.isSafeInteger(slot) || slot < 0) break;
+          const index = slot % this.keys.length;
+          if (triedSlots.has(index)) break;
+          triedSlots.add(index);
+          result = await coach(pack, this.keys[index], this.fetcher, allowed, glmRoute, Math.min(attemptBudgetMs, remaining));
+          attempts.push(result.attempt);
+          if (!result.keyLimited || triedSlots.size === this.keys.length) break;
+          slot = await nextSlot();
         }
         if (!await allowed()) return stopped('Training sharing changed during the request.');
-        if (!result?.report) return { evidenceHash: pack.hash, report: recordedDecision(pack), fallback: 'recorded', model: null, attempts, attempt: result?.attempt ?? { error: 'No coaching route could complete this request.' } };
-        if ((await this.context()).pack.hash !== pack.hash)
-          return { evidenceHash: pack.hash, attempt: { ...result.attempt,
-            error: 'Your training changed during the request. Update analysis to review the latest record.' } };
+        if (!result?.report) return { evidenceHash: pack.hash, attempts,
+          attempt: attempts.at(-1) ?? { error: 'The coaching service is temporarily unavailable.' } };
+        if (!await sameEvidence()) return stopped('Your training changed during the request. Update analysis again.');
         const { attempt, decision, report } = result;
         const saved = { attempt, decision, attempts, generatedAt: new Date().toISOString() };
-        if (!await rpc('finish_openrouter_analysis', { ...args, lease_id: claim.lease, selection: saved }))
+        published = await this.rpc('finish_openrouter_analysis', { ...leaseArgs, selection: saved });
+        if (!published)
           return stopped('Another refresh or sharing change interrupted this brief.');
         return { evidenceHash: pack.hash, attempt, attempts, report, generatedAt: saved.generatedAt, model: attempt.model, fallback: null, enrichment: null };
       }
-      let selection = claim?.selection;
-      if (claim?.lease) {
-        if (!Number.isSafeInteger(claim.slot) || claim.slot < 0) return null;
-        selection = await select(task, this.keys[claim.slot % this.keys.length], this.fetcher, allowed);
-        if (!selection || !await rpc('finish_openrouter_analysis', { ...args, lease_id: claim.lease, selection })) return null;
-      }
-      if (!selection || !await allowed()) return null;
-      const enrichment = assembleEnrichment(selection, task);
-      return enrichment ? { evidenceHash: pack.hash, model, enrichment } : null;
-    } catch {
-      return stopped('The server could not complete the coaching brief. The recorded brief is still available.');
+      const signal = AbortSignal.timeout(18000);
+      const { selection } = await select(task, this.keys[claim.slot % this.keys.length], this.fetcher, allowed, signal);
+      if (!selection) return stopped('Journal AI could not complete the update. Your weight insight is still available.');
+      if (!await sameEvidence()) return stopped('Your weight record changed during the request. Update your insight again.');
+      const saved = { selection, model: glmRoute.model, generatedAt: new Date().toISOString() };
+      published = await this.rpc('finish_openrouter_analysis', { ...leaseArgs, selection: saved });
+      if (!published) return stopped('Another refresh or sharing change interrupted this insight.');
+      return { evidenceHash: pack.hash, model: saved.model, generatedAt: saved.generatedAt,
+        fallback: null, enrichment: assembleEnrichment(selection, task) };
+    } catch (error) {
+      if (error instanceof CloudError && error.status === 400) throw error;
+      return stopped('The analysis could not complete. Your recorded data is still available.');
+    } finally {
+      if (leaseArgs && !published)
+        await this.rpc('finish_openrouter_analysis', { ...leaseArgs, selection: null }).catch(() => {});
     }
   }
+}
+
+export function openRouterKeys(env) {
+  return [...new Set(Array.from({ length: 10 }, (_, index) =>
+    env[index ? 'OPENROUTER_API_KEY_' + (index + 1) : 'OPENROUTER_API_KEY']?.trim()).filter(Boolean))];
 }

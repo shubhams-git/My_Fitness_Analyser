@@ -1,5 +1,16 @@
 # Decision register
 
+## 18 December 2026 · Hosted AI routing and refresh
+
+Training prefers Amazon Ergo on the verified Vercel free-credit route when the
+member has approved it. GLM 5.3 via OpenRouter handles Training fallback,
+Journal selection and set notation review. OpenRouter requests pin Decart,
+cap pricing at zero and deny provider data collection. The live catalog and
+synthetic requests informed the model choice. Journal saves the selected
+finding against the same evidence and consent revision. One active refresh per
+member and analysis type can publish, and a failed refresh leaves a current
+validated result available. See the [Training feature record](features/F05-training-intelligence.md#analysis-reliability-18-december-2026).
+
 ## 16 December 2026 · Navigation and workout completion
 
 Give scheduled Workouts a primary destination alongside Training, Sessions, Progress and Journal. Place Account beside the identity controls on phones. Keep imported activities and journal summaries separate. Show checked and measured sets independently. A member may end early after confirmation. Derive the partial label from existing set rows so old records keep their original meaning. Resume by stable session and exercise IDs inside the existing member-scoped device draft. Never add checks when copying values.

@@ -6,6 +6,7 @@ import { privateHandler } from '../cloud/handler.mjs';
 import { localDay } from '../cloud/journal.mjs';
 import { syntheticCoachingFixture } from '../scripts/synthetic-coaching.mjs';
 import { ergoModel } from '../cloud/vercel-coaching.mjs';
+import { glmRoute } from '../cloud/openrouter-analysis.mjs';
 
 const owner = '11111111-1111-4111-8111-111111111111';
 const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intelligence.sql',
@@ -15,7 +16,8 @@ const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intel
   '20261118120000_analysis_model_fallbacks.sql', '20261119120000_training_recovery_consent.sql',
   '20261127120000_openrouter_analysis.sql', '20261127130000_openrouter_rotate_each_call.sql',
   '20261127140000_openrouter_coaching_brief.sql', '20261127150000_openrouter_coaching_retry.sql',
-  '20261203090000_training_ergo_credits.sql', '20261216091000_hybrid_consent.sql'];
+  '20261203090000_training_ergo_credits.sql', '20261216091000_hybrid_consent.sql',
+  '20261218120000_analysis_refresh_leases.sql'];
 
 test('Update Analysis rotates directly through configured keys on every explicit refresh', async () => {
   const keys = Array.from({ length: 10 }, (_, i) => 'fixture-key-' + (i + 1));
@@ -23,11 +25,14 @@ test('Update Analysis rotates directly through configured keys on every explicit
   const db = new PGlite();
   const config = { owner, origin: 'https://fitness.example.test' };
   const library = syntheticCoachingFixture({ anchor: localDay(), recoveryEvery: 4 });
-  let requests = 0, scenario = '';
+  const today = Date.parse(localDay()+'T12:00:00Z');
+  let requests = 0, scenario = '', weights = [], beforeWeightResponse;
   const rpcFields = {
     set_ai_preference: ['allow_analysis', 'disclosure'],
+    set_weight_ai_preference: ['allow_analysis', 'disclosure'],
     next_openrouter_coaching_slot: ['target_key', 'consent_version', 'lease_id'],
     read_openrouter_coaching: ['target_key', 'consent_version'],
+    read_openrouter_weight: ['target_key', 'consent_version'],
     reserve_training_ergo_credits: ['target_key', 'consent_version', 'lease_id', 'available_usd', 'maximum_usd'],
     claim_openrouter_analysis: ['analysis_kind', 'target_key', 'consent_version'],
     finish_openrouter_analysis: ['analysis_kind', 'target_key', 'consent_version', 'lease_id', 'selection']
@@ -36,7 +41,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
     config,
     request: async path => {
       assert.equal(path, '/rest/v1/rpc/journal_snapshot');
-      return Response.json({ timezone: 'Australia/Sydney', revision: 0, weights: [], sessions: [], imports: [] });
+      return Response.json({ timezone: 'Australia/Sydney', revision: 0, weights, sessions: [], imports: [] });
     },
     json: async (path, options) => {
       if (path.startsWith('/rest/v1/rpc/')) {
@@ -45,6 +50,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
         return (await db.query(`select public.${name}(${args.map((_, i) => '$' + (i + 1)).join(',')}) as value`, args)).rows[0].value;
       }
       if (path.startsWith('/rest/v1/ai_preferences?')) return (await db.query('select enabled,disclosure_version,revision from ai_preferences')).rows;
+      if (path.startsWith('/rest/v1/weight_ai_preferences?')) return (await db.query('select enabled,disclosure_version,revision from weight_ai_preferences')).rows;
       if (path.startsWith('/rest/v1/fitness_profiles?')) return [{ timezone: 'Australia/Sydney' }];
       return [];
     }
@@ -93,19 +99,28 @@ test('Update Analysis rotates directly through configured keys on every explicit
       const payload = JSON.parse(options.body);
       assert.deepEqual(payload.providerOptions, { gateway: { only: ['bedrock'] } });
       assert.equal(payload.response_format.json_schema.strict, true);
-      assert.equal(payload.max_tokens, 16384);
+      assert.equal(payload.max_tokens, 8192);
       assert.doesNotMatch(options.body, /garminRecovery|coordinates|2026-\d\d-\d\d/);
       return Response.json({ id: 'gen_mock123', model: ergoModel, choices: [{ finish_reason: 'stop',
         message: { content: JSON.stringify(scenario === 'vercel-invalid' ? {} : decision) } }] });
     }
     assert.ok(!url.endsWith('/key'), 'configured keys are sent directly without account metadata checks');
     if (url.endsWith('/endpoints')) return Response.json({ data: { endpoints: [
-      ...['nvidia', 'meta', 'decart/fp4'].map(tag => ({
-        tag, pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning','temperature']
-      }))
+      { tag: glmRoute.provider, pricing: { prompt: '0', completion: '0' }, supported_parameters: ['structured_outputs','reasoning','temperature'] }
     ] } });
-    const slot = requests++;
     const request = JSON.parse(options.body);
+    if(request.response_format.json_schema.name==='fitness_report'){
+      assert.equal(request.model,glmRoute.model);
+      assert.equal(request.provider.data_collection,'deny');
+      assert.doesNotMatch(options.body,/private note|\d{4}-\d\d-\d\d/);
+      await beforeWeightResponse?.();
+      const { cards }=JSON.parse(request.messages[1].content);
+      const selection={observation:cards[0].id,action:Object.keys(cards[0].actions)[0]};
+      const content=JSON.stringify(scenario==='weight-invalid'?{...selection,action:'invented'}:selection);
+      return Response.json({model:glmRoute.model,provider:glmRoute.providerName,usage:{cost:0},
+        choices:[{finish_reason:'stop',message:{content}}]});
+    }
+    const slot = requests++;
     const retry = request.messages.length === 4;
     if(retry)retryCount++;
     assert.equal(options.headers.authorization, 'Bearer ' + keys[(slot - retryCount + unspentSlots) % keys.length]);
@@ -113,19 +128,17 @@ test('Update Analysis rotates directly through configured keys on every explicit
       assert.deepEqual(request.messages.at(-2),{role:'assistant',content:'{}'});
       assert.match(request.messages.at(-1).content,/failed validation/);
     }
-    const primary = request.model === 'nvidia/nemotron-3.5-super-vl:free';
-    if (!['fallback','invalid'].includes(scenario) || slot < 4) assert.ok(primary);
-    if(primary)assert.deepEqual(request.reasoning,{max_tokens:retry?1500:2500});
+    assert.equal(request.model,glmRoute.model);
+    assert.deepEqual(request.reasoning,glmRoute.reasoning);
     assert.deepEqual(request.provider.max_price, { prompt: 0, completion: 0, request: 0 });
+    assert.equal(request.provider.data_collection,'deny');
     assert.doesNotMatch(JSON.stringify(request), /garminRecovery|coordinates|2026-\d\d-\d\d/);
     assert.equal(request.temperature, 0.3);
     assert.equal(request.response_format.json_schema.strict, true);
-    if(scenario==='invalid'&&primary)return Response.json({provider:'Nvidia',model:request.model,usage:{cost:0},choices:[{finish_reason:'stop',message:{content:'{}'}}]});
-    if (scenario === 'quota' || scenario === 'fallback' && slot === 2)
+    if(scenario==='invalid'&&!retry)return Response.json({provider:glmRoute.providerName,model:request.model,usage:{cost:0},choices:[{finish_reason:'stop',message:{content:'{}'}}]});
+    if (scenario === 'quota' || scenario === 'rotate' && slot === 2)
       return Response.json({ error: { message: 'Daily free quota reached' } }, { status: 429 });
-    if (scenario === 'fallback' && primary)
-      return Response.json({ error: { metadata: { provider_name: 'Nvidia' } } }, { status: 429 });
-    return Response.json({ provider: primary ? 'Nvidia' : 'Meta', model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
+    return Response.json({ provider: glmRoute.providerName, model: request.model, usage: { cost: 0, prompt_tokens: 1200, completion_tokens: 240 }, choices: [{
       finish_reason: 'stop', message: { content: JSON.stringify(decision) }
     }] });
   };
@@ -163,25 +176,25 @@ test('Update Analysis rotates directly through configured keys on every explicit
     const second = await route('ai-review', { method: 'POST', enrich: true, body });
     assert.ok(second?.report, second?.attempt?.error);
     assert.equal(requests, 2);
-    scenario = 'fallback';
+    scenario = 'rotate';
     const recovered = await route('ai-review', { method: 'POST', enrich: true, body });
-    assert.deepEqual(recovered.attempts.map(a => a.httpStatus), [429, 429, 200]);
-    assert.equal(recovered.model, 'meta/muse-ember-1.1:free');
+    assert.deepEqual(recovered.attempts.map(a => a.httpStatus), [429, 200]);
+    assert.equal(recovered.model, glmRoute.model);
     assert.equal((await route('ai-review')).review.model, recovered.model);
-    assert.equal(requests, 5);
+    assert.equal(requests, 4);
     scenario = 'quota';
     const failure = await route('ai-review', { method: 'POST', enrich: true, body });
     assert.equal(failure.attempt.httpStatus, 429);
     assert.equal(failure.attempts.length, keys.length);
     assert.match(failure.attempt.error, /daily free request limit/);
     assert.deepEqual((await route('ai-review')).review.report, recovered.report);
-    assert.equal(requests, 15);
+    assert.equal(requests, 14);
     scenario='invalid';
     const invalid=await route('ai-review',{method:'POST',enrich:true,body});
     assert.equal(invalid.fallback,null);
-    assert.equal(invalid.model,'meta/muse-ember-1.1:free');
-    assert.deepEqual(invalid.attempts.map(a=>a.model),['nvidia/nemotron-3.5-super-vl:free','meta/muse-ember-1.1:free']);
-    assert.equal(requests,18);
+    assert.equal(invalid.model,glmRoute.model);
+    assert.deepEqual(invalid.attempts.map(a=>a.model),[glmRoute.model]);
+    assert.equal(requests,16);
     const other = '22222222-2222-4222-8222-222222222222';
     await db.exec(`reset role;insert into fitness_owners values('${other}');set role authenticated;
       select set_config('request.jwt.claim.sub','${other}',false)`);
@@ -232,7 +245,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       assert.match(markup, /Supporting evidence/);
       assert.match(markup, /Save workouts and run check-ins to help personalise your brief\.<\/p><button[^>]*>Update analysis<\/button>/);
       assert.doesNotMatch(markup, /data-coaching-input="checkin"|Save check-in and update analysis/);
-      assert.equal(requests, 18);
+      assert.equal(requests, 16);
     } finally {
       Object.assign(globalThis, originals);
     }
@@ -248,7 +261,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       scenario = condition;
       const refresh = await route('ai-review', { method: 'POST', enrich: true, body });
       assert.match(refresh.attempts[0].error, reason);
-      assert.equal(refresh.model, 'nvidia/nemotron-3.5-super-vl:free');
+      assert.equal(refresh.model, glmRoute.model);
       assert.equal(ergoPosts, 0);
     }
     const beforeErgo = requests;
@@ -274,9 +287,46 @@ test('Update Analysis rotates directly through configured keys on every explicit
       scenario = condition;
       const refresh = await route('ai-review', { method: 'POST', enrich: true, body });
       assert.match(refresh.attempts[0].error, reason);
-      assert.equal(refresh.model, 'nvidia/nemotron-3.5-super-vl:free');
+      assert.equal(refresh.model, glmRoute.model);
     }
     assert.equal(ergoPosts, 4);
+
+    for(const name of Object.keys(env).filter(name=>name.startsWith('OPENROUTER_API_KEY')))delete env[name];
+    scenario='';
+    assert.equal((await route('ai-review')).canEnhance,true);
+    assert.equal((await route('ai-review',{method:'POST',enrich:true,body})).model,ergoModel);
+    env.OPENROUTER_API_KEY=keys[0];
+
+    weights=Array.from({length:12},(_,index)=>({entry_key:String(index),source:'manual',revision:1,data:{
+      dateKey:new Date(today-index*2*86400000).toISOString().slice(0,10),kg:76+index*.15,note:'private note',deletedAt:null
+    }}));
+    const refreshWeight=()=>route('weight-ai',{method:'POST',enrich:true,body:{evidenceHash:weightHash}});
+    const weightHash=(await route('weight-ai')).review.report.evidenceHash;
+    assert.equal((await refreshWeight()).model,undefined);
+    await route('weight-ai-consent',{method:'POST',body:{enabled:true,disclosureVersion:'openrouter-weight-v1'}});
+    assert.equal((await route('weight-ai')).canEnhance,true);
+    let entered, resume;
+    const inProvider=new Promise(resolve=>{entered=resolve;});
+    const paused=new Promise(resolve=>{resume=resolve;});
+    beforeWeightResponse=async()=>{entered();await paused;};
+    const weightInFlight=refreshWeight();
+    await inProvider;
+    try{assert.match((await refreshWeight()).attempt.error,/already running/);}finally{resume();}
+    const savedWeight=await weightInFlight;
+    beforeWeightResponse=undefined;
+    assert.equal(savedWeight.model,glmRoute.model);
+    assert.ok(savedWeight.enrichment);
+    const restored=(await route('weight-ai')).review;
+    assert.equal(restored.generatedAt,savedWeight.generatedAt);
+    assert.deepEqual(restored.enrichment,savedWeight.enrichment);
+    scenario='weight-invalid';
+    assert.match((await refreshWeight()).attempt.error,/could not complete/);
+    assert.equal((await route('weight-ai')).review.generatedAt,savedWeight.generatedAt);
+    scenario='';
+    beforeWeightResponse=()=>db.query("select set_weight_ai_preference(false,'openrouter-weight-v1')");
+    assert.match((await refreshWeight()).attempt.error,/sharing change/);
+    assert.equal((await route('weight-ai')).review.model,null);
+    assert.equal((await route('weight-ai')).canEnhance,false);
   } finally {
     await db.close();
   }
