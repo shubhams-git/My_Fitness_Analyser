@@ -11,7 +11,8 @@ export function liftReviewPayload(input){
  return {model:glmRoute.model,temperature:0,max_tokens:4096,reasoning:glmRoute.reasoning,
   provider:freeProvider(glmRoute),
   response_format:{type:'json_schema',json_schema:{name:'lift_notation',strict:true,schema}},
-  messages:[{role:'system',content:'Classify load notation per row, one-based index in original order. BW means bodyweight. An explicit dumbbell marker with a weight per dumbbell, such as "2 x 12 kg db" or "12 kg db x 2", is per-hand. A load marked total is external. Separate assistance from external resistance. A movement index groups rows of one exercise. Use explicit markers on other sets of that movement to resolve abbreviated notation. previousKind is context only, never sufficient alone. Missing, mixed or ambiguous loads are unknown. Never estimate weights or counts.'},
+  messages:[{role:'system',content:`Read the athlete’s lifting shorthand so the app can compare sets on the same basis. Return one kind for each input row in order, using one-based indices. Decide what the recorded number represents.
+Use per-hand for an explicit load per dumbbell, as in "2 x 12 kg db". Use external for a total barbell or machine load, assistance for counterweight, and bodyweight for unweighted BW. A movement index groups one exercise: another set in that movement can clarify an abbreviation when its wording demonstrates the same convention. previousKind is a hint. Where notation is missing, conflicting or genuinely ambiguous, use unknown. Keep recorded measurements intact. Return the schema only.`},
    {role:'user',content:JSON.stringify(input.map(({load,reps,unit,checked,equipment,movement,previousKind})=>({load,reps,unit,checked,equipment,movement,previousKind})))}]};
 }
 export async function reviewLift(api,{job,nonce},{env=process.env,fetcher=fetch}={}){

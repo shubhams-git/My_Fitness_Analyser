@@ -114,12 +114,13 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
       return finish('Vercel Ergo did not return a complete response.');
     if (/^gen_[a-z0-9]+$/i.test(result.id ?? '')) {
       attempt.generationId = result.id;
-      const receiptSignal = AbortSignal.timeout(10500);
+      const receiptSignal = AbortSignal.timeout(18000);
       let receipt;
-      for (const delay of [0, 2500, 5000]) {
+      for (const delay of [0, 2000, 4000, 5000, 4000]) {
         if (delay) await delayUntil(delay, undefined, { signal: receiptSignal }).catch(() => {});
         if (receiptSignal.aborted) break;
-        receipt = await get('/generation?id=' + result.id, receiptSignal).catch(() => null);
+        receipt = await get('/generation?id=' + result.id,
+          AbortSignal.any([receiptSignal, AbortSignal.timeout(4000)])).catch(() => null);
         if (receipt?.data) break;
       }
       const usage = receipt?.data;

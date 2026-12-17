@@ -271,3 +271,55 @@ Order the verified routes by repeatability, coaching quality and latency.
 Run the routing regression tests before promotion. Missing routes stop
 receiving training evidence automatically. New routes require explicit
 promotion after review.
+# Prompt audit · 18 December 2026
+
+The hosted surfaces are Journal, Training, and background set notation review.
+This audit also covered the local synthetic lab, the older Gemini coaching and
+weight request builders, provider research scripts, and the standalone plan
+generator. The standalone planner and the Gemini requests use their existing
+output contracts.
+
+The configured owner's saved Journal result reused both the chosen candidate's
+headline and its prepared comparison. The old prompt supplied the editorial
+answer and required every selected fact in the prose. On a generated mixed
+weight record, the old GLM prompt returned a viable headline but published
+literal counts where the validator required placeholders. The older provider
+trials below independently found redundant advice and an invalid explanation
+about how missing HRV observations affect an average.
+
+On a generated Training record, an old GLM brief repeated the negative-split
+finding in the lead, advice and teaching card. It described flat heart rate as
+evidence for a faster finish carrying no extra cardiovascular cost and
+recommended starting at closing pace. The result passed the prior checks.
+The same in-scope production cache had no Training draft available for this
+comparison. [Limits of heart-rate monitoring](https://pubmed.ncbi.nlm.nih.gov/9830823/)
+
+The updated prompts name the decision or reader task, provide the evidence and
+keep the response contract separate from editorial guidance. Journal can
+develop a new finding from the measured series and attach supporting IDs
+without repeating figures in prose. Training can prioritise the decisive
+signal and teach from shared evidence when the lesson adds something. Test
+content separately from successful HTTP status and valid JSON. Review the
+usefulness of the conclusion, support for the claims, repetition across
+fields, the practical next step and the handling of sparse or contradictory
+evidence. [Reasoning prompt guidance](https://developers.openai.com/api/docs/guides/reasoning-best-practices) ·
+[Evaluation guidance](https://developers.openai.com/api/docs/guides/evaluation-best-practices) ·
+[OpenRouter structured outputs](https://openrouter.ai/docs/guides/features/structured-outputs)
+
+In the revised Training test on the same generated record, Ergo distinguished
+a faster final split from sustained faster pace between halves. It used that
+distinction to recommend a familiar-distance conversational run with an effort
+check. The lift classification probe correctly identified same-movement
+dumbbell shorthand, bodyweight and assistance. Provider tests also recorded
+OpenRouter rate limits and Ergo reasoning or receipt limits. The app validates
+and saves only a complete supported result. Incomplete responses can fall
+back to the other configured gateway or the recorded brief.
+
+GLM's revised Journal request passed after a targeted format repair on the
+mixed daily record. Ergo, through the Journal fallback and its guarded
+reservation, found a rise followed by a decline in a generated two-window
+record whose overall smoothed result was nearly flat. Its lesson connected
+the latest low reading to checking whether subsequent readings sustain the
+direction. The live requests used synthetic observations. In these small
+trials, useful evidence and an actionable explanation mattered alongside
+valid response shape.

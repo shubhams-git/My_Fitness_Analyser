@@ -5,7 +5,7 @@ import {CloudZones} from './zones.mjs';
 import { createHash } from 'node:crypto';
 import { CloudError } from './supabase.mjs';
 import { coachingEvidence,evidenceHash,legacyEvidenceHash } from '../analysis/coaching-evidence.mjs';
-import { COACH_SCHEMA,COACH_PROMPT,PREVIOUS_COACH_PROMPT,COACH_SYSTEM,COACH_KNOWLEDGE,DISCLOSURE,coachingSchema,discomfortVerdict,signalDirection,validateCoaching } from '../analysis/coaching-contract.mjs';
+import { COACH_SCHEMA,COACH_PROMPT,PREVIOUS_COACH_PROMPT,COACH_SYSTEM,COACH_GUIDANCE,COACH_KNOWLEDGE,DISCLOSURE,coachingSchema,discomfortVerdict,signalDirection,validateCoaching } from '../analysis/coaching-contract.mjs';
 import { localDay } from './journal.mjs';
 import { providerSchema } from '../analysis/gemini-schema.mjs';
 import {TRAINING_JOB_POLICY,TRAINING_ROUTE,signTrainingJob} from './training-job-policy.mjs';
@@ -51,12 +51,9 @@ export function coachingGenerationSpec(pack,{includeNote=true}={}){
   delete claim.properties.factIds;
   claim.required=Object.keys(claim.properties);
  }
- const systemInstruction=COACH_SYSTEM
-  .replace('Include each placeholder\'s ID in that item\'s factIds. ','')
-  .replace(/Use the direction supported by signal\.factId:.*?Other facts use none\. /,'')
-  .replace('Use at most one optional comparison chart with recorded values from the listed sessions.','')
-  .replace('Use the exact schemaVersion and evidenceHash.','')+
-  '\nReturn the required fields only. Each claim uses signalFactId for its main supporting fact. The app assembles citations from signalFactId and the exact {fact.id} placeholders in the prose. Cite at most six facts per claim. Put no numbers or zone labels outside placeholders.'+(includeNote?'\n\nFor a faster or slower headline, signalFactId must be the signed paceChange or splitChange fact for that comparison. Use paceDifference only as the magnitude in prose. If no signed comparison exists, use a non-comparative headline. Never append a unit after a placeholder.\n\n'+COACH_KNOWLEDGE:'');
+ const systemInstruction=COACH_GUIDANCE+
+  '\nIdentify each claim’s main supporting fact with signalFactId. The app assembles citations from the signal and placeholders. Cite up to six facts per claim. Use the signed paceChange or splitChange for a faster or slower conclusion.'+
+  (includeNote?'\n\n'+COACH_KNOWLEDGE:'');
  const recoveryRules=pack.content.recovery?'\n\nUse Garmin sleep and recovery only as potentially imperfect wearable estimates. Check days of coverage, freshness and missing fields before interpreting patterns. Today may be incomplete. Compare with the runner’s own recorded history and training context. Do not assume missing days are zero, infer illness or a medical condition, claim causation, prescribe treatment, or turn estimates into a readiness verdict. Label a recovery finding interpretation and cite its actual wearable facts.':'';
  return {instruction:systemInstruction+recoveryRules,input:pack.recentWorthKnowing?.length?{...pack.content,recentWorthKnowing:pack.recentWorthKnowing}:pack.content,schema};
 }

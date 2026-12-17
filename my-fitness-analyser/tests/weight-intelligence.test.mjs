@@ -35,8 +35,8 @@ test('the provider is asked for a separate note and malformed notes never discar
  const p=weightEvidence(data),base=report(p),note='A moving average keeps earlier readings in the calculation. It can lag when a trend changes direction.';
  const request=weightRequest(p).systemInstruction.parts[0].text;
  assert.match(request,/"required":\[[^\]]*"worthKnowing"/);
- assert.match(request,/teach one specific, non-obvious idea/);
- assert.match(request,/Skip reminders, habit stacking/);
+ assert.match(request,/teach a distinct measurement or general physiology concept/);
+ assert.match(request,/Leave it empty if it would repeat the finding/);
  assert.deepEqual(validateWeightReport(base,p),base);
  assert.deepEqual(validateWeightReport({...base,worthKnowing:' '+note+' '},p),{...base,worthKnowing:note});
  for(const value of [{text:note},'x'.repeat(281),'word '.repeat(43),'<b>tip</b>','See https://example.test','Use {latest.scale}.']) {

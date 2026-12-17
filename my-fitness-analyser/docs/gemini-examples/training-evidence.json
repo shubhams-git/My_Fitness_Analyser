@@ -6217,6 +6217,7 @@
           "stress": 25,
           "batteryMin": 25,
           "batteryMax": 25,
+          "stepCount": 0,
           "batteryCharged": 25,
           "batteryDrained": 25
         },

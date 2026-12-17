@@ -1,5 +1,26 @@
 # Current state
 
+## 18 December 2026 · Evidence-driven prompts
+
+Journal now provides relative weigh-ins and measured comparisons to the model.
+It can develop a finding outside the app's usual recorded patterns, attach
+evidence separately from the prose, and write an optional educational lesson.
+Training asks for the decision that matters at the next session. A brief can
+leave the cue and secondary findings empty. Lift notation, synthetic
+Gemini, research and standalone plan prompts have also been reviewed.
+
+Journal can fall back to Ergo through the existing shared free-credit gate.
+The provider trials and observed failure cases are in the
+[prompt audit](docs/REPORT_PROVIDER_TRIAL.md#prompt-audit-18-december-2026).
+
+The foundation and cloud configuration checks and 225 automated tests passed.
+Phone-sized Chromium and WebKit checked visible evidence, optional education,
+reload, and a Training result with no cue. The live provider checks used
+synthetic Journal, Training and set data.
+
+Next action is to check the revised Journal insight after a signed-in refresh
+on the owner's physical iPhone.
+
 ## 18 December 2026 · One AI sharing choice and deeper Journal insights
 
 Account → Privacy & display holds one AI data sharing switch for Journal,

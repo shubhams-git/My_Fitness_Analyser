@@ -46,7 +46,7 @@ function selector(kind, pack) {
     schema, providerSchema: schema, expected,
     messages: [
       { role: 'system', content: ENRICHMENT_INSTRUCTIONS +
-        ' First address any material recovery-coverage gap that limits interpreting the result. If cards is empty, return {"observation":"skip","action":""}. Required response schema: ' +
+        ' Assess the effects of coverage on the report when relevant. Use this response schema: ' +
         JSON.stringify(schema) },
       { role: 'user', content: JSON.stringify({ ...task.input, cards: task.cards.toReversed() }) }
     ],

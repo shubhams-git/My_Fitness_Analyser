@@ -66,7 +66,7 @@ test('hybrid brief compares the current Monday to Sunday plan with fourteen days
  assert.match(coachingContext(review),/Running block in .* days/);
  assert.match(coachingContext(review),/52 ms 2 days ago/);
  assert.match(coachingContext(review),/83 steps so far today/);
- assert.match(decisionPrompt,/unlogged is unknown/);
+ assert.match(decisionPrompt,/unlogged day is unknown/);
  assert.ok(validateDecision({headline:'Keep the main lifts', explanation:'Your next lift has {plan.nextSets} planned sets. Let the warm-up guide you.',
   nextAction:'Keep the load familiar.',cue:'Stop if your form changes.',signalFactId:'plan.nextSets',evidenceFactIds:['plan.nextSets','wellness.sleepS.latest'],findings:[]},facts,'hybrid'));
 });

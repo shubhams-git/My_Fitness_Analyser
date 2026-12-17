@@ -2,13 +2,11 @@ import Ajv from 'ajv';
 import { recordedTrainingReport } from './recorded-coaching.mjs';
 import { validateWeightReport, weightDirection, WEIGHT_SCHEMA } from './weight-contract.mjs';
 
-export const ENRICHMENT_VERSION = 'report-enrichment-v3';
+export const ENRICHMENT_VERSION = 'report-enrichment-v4';
 export const ENRICHMENT_INSTRUCTIONS = [
-  'Select one secondary observation for a fitness report. The server authors all displayed text.',
-  'Use the described evidence and lead to select the observation that would most improve the next decision.',
-  'Prefer an actual change or a material limit on comparison over generic logging advice. When an isolated weigh-in differs sharply from both trend and ordinary variation, prefer that observation.',
-  'Return JSON with the exact keys observation and action. Use the chosen observation ID and one of its action IDs.',
-  'When no observation adds useful context, use observation "skip" and an empty action. Do not output prose.'
+  'Choose the one offered observation that changes how someone should read the existing report. A meaningful change and a gap that makes an important comparison unreliable are both useful when supported.',
+  'Use the selected card’s own action when it follows from the evidence. If the existing report already says what matters, return observation "skip" and an empty action.',
+  'This selection trial compares identifiers, so return the schema fields observation and action.'
 ].join(' ');
 
 export const enrichmentSchema = {

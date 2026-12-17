@@ -165,10 +165,12 @@ test('weekly coaching diagnoses individual failures from completed model drafts'
     const draft=field==='findings.body'?{...valid,findings:[{title:'Take a shorter route',tag:'watch',body:over}]}:{...valid,[field]:over};
     assert.throws(()=>validateDecision(draft,facts,'weekly'),new RegExp(field+': '+(limit+1)+' words exceeds the limit of '+limit));
   }
-  assert.deepEqual(coachingResponseSchema(facts,'weekly').properties.signalFactId.enum,
-    ['goal.weekly.remaining','goal.weekly.daysLeft']);
-  assert.throws(()=>validateDecision({...valid,signalFactId:'load.recorded7d',
-    evidenceFactIds:['load.recorded7d','goal.weekly.remaining']},facts,'weekly'),/goal.weekly.*load.recorded7d/);
+  assert.equal(coachingResponseSchema(facts,'weekly').properties.signalFactId.enum,undefined);
+  assert.equal(validateDecision({...valid,signalFactId:'load.recorded7d',cue:'',
+    evidenceFactIds:['load.recorded7d']},facts,'weekly').signalFactId,'load.recorded7d');
+  assert.throws(()=>validateDecision({...valid,explanation:'You picked up pace without extra cardiovascular cost.'},facts,'weekly'),/physiological cost/);
+  assert.throws(()=>validateDecision({...valid,nextAction:'Run {history.longestRun} tomorrow.'},
+    [...facts,{id:'history.longestRun',value:21000,unit:'m'}],'weekly'),/comparable recent effort/);
   assert.throws(()=>validateDecision({...valid,explanation:'Garmin labeled this VO2max. You have {goal.weekly.remaining} left.'},facts,'weekly'),/explanation: Bare numeric text "VO2max"/);
   assert.throws(()=>validateDecision({...valid,explanation:'You have {goal.weekly.remaining} left. The week ends in {goal.weekly.daysLeft} day.'},facts,'weekly'),/Redundant unit "day"/);
   assert.throws(()=>validateDecision({...valid,nextAction:'Keep heart rate near or below {s02.hrBpm}.'},facts,'weekly'),/not a target ceiling/);
@@ -242,9 +244,12 @@ test('coaching shows a distinct, fact-backed teaching card and discards unsafe o
   assert.match(markup,/5:30 \/km/);
   assert.match(markup,/Decision cue/);
   assert.ok(coachingResponseSchema(facts,'pattern').required.includes('insight'));
-  for(const body of ['The last run covered {s01.distanceM}.','The unseen pace was {unknown.pace}.','The pace was 180.','Sleep was below baseline. The median pace was {history.medianRunPace}.'])
+  for(const body of [valid.explanation,'The unseen pace was {unknown.pace}.','The pace was 180.','Sleep was below baseline. The median pace was {history.medianRunPace}.'])
     assert.equal(validateDecision({...valid,insight:{...insight,body}},facts,'pattern').insight,null);
-  assert.match(decisionReport(valid,'test',facts).insight.body,/median recorded run pace/);
+  assert.equal(decisionReport(valid,'test',facts).insight,undefined);
+  assert.match(decisionReport(valid,'test',facts,{recorded:true}).insight.body,/median recorded run pace/);
+  const sharedEvidence={title:'Distance leaves effort open',body:'At {s01.distanceM}, effort can still vary with the route and how the athlete feels.'};
+  assert.deepEqual(validateDecision({...valid,insight:sharedEvidence},facts,'pattern').insight,sharedEvidence);
 });
 
 test('coaching links to the settings and the precise run without offering inline editors',()=>{

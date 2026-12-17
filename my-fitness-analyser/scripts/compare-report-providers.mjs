@@ -26,11 +26,8 @@ export function comparisonCases() {
 }
 
 const noteInstructions = [
-  'The app already displays the supplied result and next step.',
-  'Add one new measurement-literacy insight that helps a curious runner understand the result.',
-  'Use one or two sentences, at most thirty-five words. Explain a general concept concretely.',
-  'Do not recap the result, repeat the action, use numbers or units, speculate about this person, give medical or training advice, or assert causes.',
-  'Return a JSON object with a note string. Return an empty string if there is no useful insight.'
+  'What would a curious athlete understand about this measurement after reading your note? Teach one principle that the existing finding and action leave unexplained.',
+  'Use at most thirty-five words in the note string. Keep it general and numerical claims out of the explanation. Leave the string empty if the idea would repeat the finding.'
 ].join(' ');
 const noteSchema = {
   type: 'object', additionalProperties: false, required: ['note'],
@@ -70,11 +67,11 @@ async function probe(provider, model, task, { reasoning = 'low', cloudflareSchem
         observation: { type: 'string', enum: ['skip', ...task.cards.map(card => card.id)] },
         action: { type: 'string', enum: ['', ...new Set(task.cards.flatMap(card => Object.keys(card.actions)))] }
       } };
-      instructions += ' Prioritize a documented missing-data caveat when it limits interpretation of recovery. If the cards array is empty, output exactly {"observation":"skip","action":""}. Use only an explicitly allowed action for the selected card.';
+      instructions += ' Where a recovery comparison hinges on missing measurements, choose the card that explains that limitation.';
     } else {
-      instructions += ' Speak impersonally throughout and avoid the words you and your. Explain one measurement principle, then check every claim for accuracy. Missing observations can change an average in either direction. If the explanation only restates the finding, return {"note":""}.';
+      instructions += ' Describe a general principle in impersonal language. For incomplete samples, the unobserved measurements could shift the average in either direction.';
     }
-    instructions += '\nUse high reasoning effort. Take the time needed to inspect the evidence and validate your choice. Output only one JSON object. Before returning, verify these required properties, types and allowed values exactly:\n' + JSON.stringify(schema);
+    instructions += '\nUse this response schema:\n' + JSON.stringify(schema);
   }
   const cloudflareFormat = cloudflareSchema ? {
     type: 'json_schema', json_schema: { name: 'report_enrichment', schema, strict: true }
@@ -83,7 +80,7 @@ async function probe(provider, model, task, { reasoning = 'low', cloudflareSchem
     model, reasoning_effort: hard ? 'high' : reasoning, max_tokens: hard ? 4096 : 1400, response_format: cloudflareFormat,
     messages: [
       { role: 'system', content: instructions },
-      { role: 'user', content: input + (hard ? '\n\nReview the evidence at high reasoning effort. Return only JSON that satisfies the system schema.' : '') }
+      { role: 'user', content: input }
     ]
   } : {
     systemInstruction: { parts: [{ text: instructions }] },

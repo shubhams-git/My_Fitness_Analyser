@@ -33,15 +33,13 @@ function trainingView(pack) {
 }
 
 const reviewInstructions = [
-  'Use high reasoning effort. Quality and evidence fidelity take priority over speed.',
-  'Before writing, decide which facts support each claim, check the comparison window, and identify uncertainty.',
-  'Output exactly one JSON object matching the schema below. Use only supplied fact IDs. Do not include Markdown or analysis.',
+  'Choose the conclusion that most changes the athlete’s decision. Use comparable windows and the uncertainty that changes the interpretation.',
   'For every measured quantity in prose, use a literal {fact.id} placeholder. The app supplies the unit, so never write a unit immediately after a placeholder. Correct: "Faster by {comparison.s01.paceDifference}." Incorrect: "Faster by {comparison.s01.paceDifference} seconds per kilometre."',
   'For downward changes after a direction word, use a magnitude fact when available. For Weight, write "fell by {period.trendDifference}" or "down {recent.weeklyMagnitude}". Never put lower, below or less after a negative signed placeholder.',
   'Use different observations for the lead and every finding. If a finding would repeat the same comparison, omit it.',
   'Treat missing recovery measurements as unknown. An incomplete HRV average cannot establish fatigue, readiness, or a cause. A single weigh-in cannot establish a change in body composition.',
-  'The educational note is optional. Use a concrete general measurement principle without any numbers, ratios, personal advice or medical claims. Leave it empty when unsure.',
-  'Before returning, spend time checking the schema, literal fact placeholders, unit rule, direction, uncertainty and distinct findings. Return only the final JSON object.'
+  'The optional educational note teaches a distinct measurement principle in plain language. Keep it general and leave it empty if you have nothing new to add.',
+  'Return one JSON object matching the schema below.'
 ].join('\n');
 
 export function hardSchemaRequest(kind, pack) {

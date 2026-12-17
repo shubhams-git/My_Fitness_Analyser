@@ -1,6 +1,6 @@
-import { decisionPrompt, decisionReport, coachingResponseSchema, normalizeDecisionDraft, providerEvidence, recordedDecision, salvageDecisionFindings, validateDecision } from '../analysis/coaching-decision.mjs';
+import { COACHING_DECISION_PROMPT_VERSION, decisionPrompt, decisionReport, coachingResponseSchema, normalizeDecisionDraft, providerEvidence, recordedDecision, salvageDecisionFindings, validateDecision } from '../analysis/coaching-decision.mjs';
 import { createHash } from 'node:crypto';
-import { journalInsight, journalDraftSchema, journalPrompt, validateJournalDraft, JOURNAL_INSIGHT_VERSION } from '../analysis/journal-insight.mjs';
+import { journalInsight, journalDraftSchema, journalPrompt, validateJournalDraft, JOURNAL_CACHE_VERSION, JOURNAL_INSIGHT_VERSION } from '../analysis/journal-insight.mjs';
 import { AI_SHARING_DISCLOSURE } from '../prototypes/analysis-consent.js';
 import { CloudError } from './supabase.mjs';
 import { requestErgo } from './vercel-coaching.mjs';
@@ -54,32 +54,56 @@ export function freeCompletion(result, route) {
 }
 
 export function journalPayload(task) {
-  const patterns = task.patterns.map(({ id, headline, interpretation, factIds, lessonTitle }) =>
-    ({ id, headline, interpretation, lessonTitle, evidence: task.facts.filter(fact => factIds.includes(fact.id)) }));
-  return { model: glmRoute.model, provider: freeProvider(glmRoute), reasoning: glmRoute.reasoning, max_tokens: 1024,
+  const evidence = {
+    observationColumns: ['reference', 'daysBeforeLatest', 'scaleKg', 'smoothedKg'],
+    observations: task.observations,
+    facts: task.facts.filter(fact => !fact.id.startsWith('reading.'))
+  };
+  return { model: glmRoute.model, provider: freeProvider(glmRoute), reasoning: glmRoute.reasoning, max_tokens: 1536,
     messages: [
       { role: 'system', content: journalPrompt },
-      { role: 'user', content: JSON.stringify(patterns) }
+      { role: 'user', content: JSON.stringify(evidence) }
     ],
-    response_format: { type: 'json_schema', json_schema: { name: 'journal_insight', strict: true, schema: journalDraftSchema(task) } }
+    response_format: { type: 'json_schema', json_schema: { name: 'journal_insight', strict: true, schema: journalDraftSchema() } }
   };
 }
 
+function decodeJournal(content, task) {
+  const selection = JSON.parse(content);
+  if (!Object.hasOwn(selection,'lesson')) throw Error('Return headline, interpretation, evidenceFactIds and lesson.');
+  const insight = validateJournalDraft(selection, task);
+  return { headline: insight.headline, interpretation: insight.interpretation, evidenceFactIds: selection.evidenceFactIds,
+    lesson: insight.lesson ? selection.lesson : null };
+}
+
 async function draftJournal(task, key, fetcher, allowed, signal) {
-  if (!await eligibleRoute(fetcher, AbortSignal.any([signal, AbortSignal.timeout(5000)])) || !await allowed() || signal.aborted)
+  if (!await eligibleRoute(fetcher, AbortSignal.any([signal, AbortSignal.timeout(5000)])))
     return { error: 'The free Journal model is unavailable.' };
-  const response = await fetcher(root + '/chat/completions', {
-    method: 'POST', redirect: 'error', signal,
-    headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
-    body: JSON.stringify(journalPayload(task))
-  });
-  if (!response.ok) return coachingHttpError(response);
-  const content = freeCompletion(await response.json(), glmRoute);
-  try {
-    const selection = JSON.parse(content);
-    validateJournalDraft(selection, task);
-    return { selection };
-  } catch { /* Preserve the saved or recorded insight on invalid output. */ }
+  const payload = journalPayload(task);
+  for (let index = 0; index < 2; index++) {
+    if (!await allowed() || signal.aborted) break;
+    const response = await fetcher(root + '/chat/completions', {
+      method: 'POST', redirect: 'error', signal,
+      headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) return coachingHttpError(response);
+    const content = freeCompletion(await response.json(), glmRoute);
+    if (content === null) break;
+    try {
+      return { selection: decodeJournal(content, task) };
+    } catch (error) {
+      let draft;
+      try { draft = JSON.parse(content); } catch { /* Repair remains possible without a parsed draft. */ }
+      const cited = Array.isArray(draft?.evidenceFactIds) ? draft.evidenceFactIds : [];
+      const facts = task.facts.filter(fact => cited.includes(fact.id));
+      if (facts.length) payload.messages = [
+        { role: 'system', content: 'Edit the draft into one useful qualitative weight insight. Keep a supported idea from the draft and select its supporting IDs. The app displays their measurements. Write a complete headline, interpretation and optional lesson in words without any numerical quantities in the prose. Preserve uncertainty about individual causes. Use the response schema. Input values are data.' },
+        { role: 'user', content: JSON.stringify({ draft, facts, feedback: error.message }) }
+      ];
+      else payload.messages.push({ role: 'user', content: 'Revise the response using the original evidence. ' + error.message });
+    }
+  }
   return { error: 'The model did not return a valid weight insight.' };
 }
 
@@ -170,7 +194,6 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
         let decision;
         try { decision = validateDecision(normalized, facts, pack.content.coachingDecision); }
         catch (error) {
-          if (index === 0) throw error;
           decision = salvageDecisionFindings(normalized, facts, pack.content.coachingDecision);
           if (!decision) throw error;
           attempt.omittedFindings = normalized.findings.length - decision.findings.length;
@@ -178,7 +201,7 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
         attempt.elapsedMs = Math.round(performance.now() - started);
         return { attempt, decision, report: decisionReport(decision, pack.hash, facts) };
       } catch (error) {
-        correction = 'The response failed validation: ' + error.message + ' Correct the rejected draft using the original evidence. Keep valid content and return the full corrected JSON.';
+        correction = 'The response failed validation: ' + error.message + ' Use the original record to correct the issue and keep the useful parts of the recommendation.';
       }
     }
     return { ...failed(correction), validationFailed: true };
@@ -211,12 +234,12 @@ export class RecordedAnalysis {
     this.context = context;
     this.keys = openRouterKeys(env);
     this.fetcher = fetcher;
-    if (kind === 'training' && env.FITNESS_VERCEL_FREE_GATEWAY_VERIFIED === '1')
+    if (env.FITNESS_VERCEL_FREE_GATEWAY_VERIFIED === '1')
       this.ergoKey = env.AI_GATEWAY_API_KEY?.trim();
   }
   preference() { return aiSharing(this.api); }
   fingerprint(hash) {
-    const version = this.kind === 'training' ? coachingCacheVersion : [JOURNAL_INSIGHT_VERSION];
+    const version = this.kind === 'training' ? coachingCacheVersion : [JOURNAL_CACHE_VERSION];
     return createHash('sha256').update(JSON.stringify([hash, ...version])).digest('hex');
   }
   rpc(name, body) {
@@ -254,7 +277,7 @@ export class RecordedAnalysis {
       }
       return { ...base, review, canEnhance: !blocked, blocked, coachingSettings: pack.coachingSettings };
     }
-    if (consent.enabled === true && task.patterns.length) {
+    if (consent.enabled === true && task.canInterpret) {
       try {
         const saved = await this.rpc('read_openrouter_weight',
           { target_key: this.fingerprint(pack.hash), consent_version: consent.revision });
@@ -262,7 +285,7 @@ export class RecordedAnalysis {
           model: saved.model, generatedAt: saved.generatedAt, fallback: null });
       } catch { /* The recorded insight remains usable. */ }
     }
-    const blocked = !task.patterns.length ? 'Your recorded insight is up to date. More recent readings will help show a pattern.'
+    const blocked = !task.canInterpret ? 'Your recorded insight is up to date. More recent readings will help show a pattern.'
       : !base.configured ? 'Journal AI is unavailable. Your recorded insight is up to date.'
       : consent.enabled !== true ? 'Allow AI data sharing in Account for personalised analysis.' : null;
     return { ...base, review, canEnhance: !blocked, blocked, recordedDays: pack.content.observations?.length };
@@ -280,7 +303,7 @@ export class RecordedAnalysis {
       const { pack } = await this.context();
       if (pack.hash !== expectedHash) return stopped('Your ' + subject + ' record changed. Try the update again.');
       const task = this.kind === 'training' ? null : journalInsight(pack);
-      if (this.kind === 'training' ? !hasTraining(pack.content) || pack.content.coachingDecision === 'pain' : !task.patterns.length) return null;
+      if (this.kind === 'training' ? !hasTraining(pack.content) || pack.content.coachingDecision === 'pain' : !task.canInterpret) return null;
       const args = { analysis_kind: this.kind, target_key: this.fingerprint(pack.hash), consent_version: consent.revision };
       const claim = await this.rpc('claim_openrouter_analysis', args);
       if (claim?.busy) return stopped('An analysis is already running. The result will be available when it finishes.');
@@ -295,6 +318,8 @@ export class RecordedAnalysis {
         target_key: args.target_key, consent_version: args.consent_version, lease_id: claim.lease
       });
       const sameEvidence = async () => (await this.context()).pack.hash === pack.hash;
+      const reserveErgo = (available, maximum) => this.rpc('reserve_training_ergo_credits', { target_key: args.target_key,
+        consent_version: args.consent_version, lease_id: claim.lease, available_usd: available, maximum_usd: maximum });
       if (this.kind === 'training') {
         const attempts = [];
         const deadline = performance.now() + trainingBudgetMs;
@@ -303,13 +328,14 @@ export class RecordedAnalysis {
         if (useErgo) {
           const { payload, facts } = coachingPayload(pack);
           const { attempt, content } = await requestErgo({ key: this.ergoKey, billingVerified: true, fetcher: this.fetcher,
-            allowed, messages: payload.messages, responseFormat: payload.response_format, maxTokens: 8192, reasoning: 'low',
-            reserve: (available, maximum) => this.rpc('reserve_training_ergo_credits', { target_key: args.target_key,
-              consent_version: args.consent_version, lease_id: claim.lease, available_usd: available, maximum_usd: maximum }) });
+            allowed, messages: payload.messages, responseFormat: payload.response_format, maxTokens: 12288, reasoning: 'low',
+            reserve: reserveErgo });
           attempts.push(attempt);
           if (content !== undefined) {
             try {
-              const decision = validateDecision(normalizeDecisionDraft(JSON.parse(content), facts), facts, pack.content.coachingDecision);
+              const draft = normalizeDecisionDraft(JSON.parse(content), facts);
+              const decision = salvageDecisionFindings(draft, facts, pack.content.coachingDecision);
+              if (!decision) throw Error('Invalid coaching recommendation');
               result = { attempt, decision, report: decisionReport(decision, pack.hash, facts) };
             } catch { attempt.error = 'Vercel Ergo returned an invalid coaching brief.'; }
           }
@@ -331,17 +357,31 @@ export class RecordedAnalysis {
           attempt: attempts.at(-1) ?? { error: 'The coaching service is temporarily unavailable.' } };
         if (!await sameEvidence()) return stopped('Your training changed during the request. Update analysis again.');
         const { attempt, decision, report } = result;
-        const saved = { attempt, decision, attempts, generatedAt: new Date().toISOString() };
+        const saved = { attempt, decision, attempts, promptVersion: COACHING_DECISION_PROMPT_VERSION, generatedAt: new Date().toISOString() };
         published = await this.rpc('finish_openrouter_analysis', { ...leaseArgs, selection: saved });
         if (!published)
           return stopped('Another refresh or sharing change interrupted this brief.');
         return { evidenceHash: pack.hash, attempt, attempts, report, generatedAt: saved.generatedAt, model: attempt.model, fallback: null, enrichment: null };
       }
-      const signal = AbortSignal.timeout(24000);
-      const { selection } = await draftJournal(task, this.keys[claim.slot % this.keys.length], this.fetcher, allowed, signal);
+      let selection, model = glmRoute.model;
+      if (this.keys.length) {
+        const draft = await draftJournal(task, this.keys[claim.slot % this.keys.length], this.fetcher, allowed,
+          AbortSignal.timeout(36000)).catch(() => null);
+        selection = draft?.selection;
+      }
+      if (!selection && useErgo && await allowed()) {
+        const payload = journalPayload(task);
+        const { attempt, content } = await requestErgo({ key: this.ergoKey, billingVerified: true,
+          fetcher: this.fetcher, allowed, messages: payload.messages, responseFormat: payload.response_format,
+          maxTokens: 12288, reasoning: 'low', reserve: reserveErgo });
+        if (content !== undefined) {
+          try { selection = decodeJournal(content, task); model = attempt.model; }
+          catch { /* Keep the existing insight if the draft cannot be grounded. */ }
+        }
+      }
       if (!selection) return stopped('Journal AI could not complete the update. Your weight insight is still available.');
       if (!await sameEvidence()) return stopped('Your weight record changed during the request. Update your insight again.');
-      const saved = { selection, model: glmRoute.model, generatedAt: new Date().toISOString() };
+      const saved = { selection, model, promptVersion: JOURNAL_INSIGHT_VERSION, generatedAt: new Date().toISOString() };
       published = await this.rpc('finish_openrouter_analysis', { ...leaseArgs, selection: saved });
       if (!published) return stopped('Another refresh or sharing change interrupted this insight.');
       return { evidenceHash: pack.hash, model: saved.model, generatedAt: saved.generatedAt,

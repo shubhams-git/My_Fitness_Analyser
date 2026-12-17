@@ -1,5 +1,27 @@
 # F12 — continuous weight trend and Gemini insight
 
+## Open interpretation · 18 December 2026
+
+Journal gives GLM up to ninety days of relative weigh-ins and measured facts,
+including verified comparisons when available. The model can find a pattern
+outside the app's recorded observations and write its own explanation and
+lesson. It can attach fact IDs as evidence and write in ordinary language, or
+reference exact values inline. The app displays supporting measurements and
+checks the citations and measurement direction. Existing insights remain
+readable against their matching record.
+
+The educational lesson is optional and distinct from the finding. General
+guidance about short-term fluctuations and consistent measuring can carry a
+source. [Cleveland Clinic on fluctuations](https://health.clevelandclinic.org/weight-fluctuations) ·
+[NHS guide to recording weight](https://www.england.nhs.uk/wp-content/uploads/2021/06/PRN00916-how-to-record-your-weight.pdf)
+
+Journal tries GLM through OpenRouter first. If that route fails, the existing
+shared consent allows Ergo through the verified Vercel free-credit route.
+Apply `20261218190000_journal_analysis_size.sql` before deploying the updated
+Journal. It extends the shared credit reservation to Journal and allows its
+cache entry to hold the interpretation and optional lesson.
+See the [prompt audit](../docs/REPORT_PROVIDER_TRIAL.md#prompt-audit-18-december-2026).
+
 ## Educational Journal insights · 18 December 2026
 
 Account → Privacy & display → AI data sharing covers both hosted gateways,

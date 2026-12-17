@@ -1,5 +1,21 @@
 # F05a: training overview and bounded Gemini lab
 
+## Training prompt refresh · 18 December 2026
+
+The hosted brief starts from the next actual training opportunity and gives
+the model room to decide which evidence matters. The decision context informs
+the recommendation. An easy run can be shaped by the athlete's reported effort
+and recovery alongside the volume target. Supporting findings may be one
+sentence and teaching may build on a fact the verdict already uses when it
+adds another implication. A successful model brief shows education when the
+model supplies a supported lesson.
+
+Response checks retain fact attribution and protect the distinction between an
+observation and a prescription. A historical maximum, a fast closing split
+and a recorded heart rate have their own contexts. A malformed secondary
+finding can be dropped while retaining a usable brief. See the
+[prompt audit](../docs/REPORT_PROVIDER_TRIAL.md#prompt-audit-18-december-2026).
+
 Owner-directed, 5 November 2026. Supabase work is deferred. Ship a useful local
 overview from the actual Garmin data and a separately labelled synthetic-only
 analysis pipeline. Use the accepted Field Notes athletic identity.

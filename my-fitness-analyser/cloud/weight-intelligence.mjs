@@ -35,7 +35,7 @@ export class WeightIntelligence {
  async context(){const [data,goals]=await Promise.all([this.journal.dataset({window:'all'}),this.goals.versions()]),pack=weightEvidence(data,{goalVersions:goals}),model=PRIMARY_GEMINI_MODEL.model;return {pack,model,key:createHash('sha256').update(JSON.stringify([this.api.config.owner,pack.hash,WEIGHT_MODEL_POLICY,WEIGHT_PROMPT,WEIGHT_SCHEMA])).digest('hex')};}
  async saved(context){const rows=await this.api.json(`/rest/v1/weight_analysis_reports?owner_id=eq.${this.api.config.owner}&status=eq.complete&order=created_at.desc&limit=5`);return rows.flatMap(row=>{
   try{
-   if(row.schema_version!==WEIGHT_SCHEMA||![WEIGHT_PROMPT,'weight-coach-v5','weight-coach-v4','weight-coach-v3'].includes(row.prompt_version)||evidenceHash(row.evidence.content)!==row.evidence.hash)return [];
+   if(row.schema_version!==WEIGHT_SCHEMA||![WEIGHT_PROMPT,'weight-coach-v6','weight-coach-v5','weight-coach-v4','weight-coach-v3'].includes(row.prompt_version)||evidenceHash(row.evidence.content)!==row.evidence.hash)return [];
    const report=validateWeightReport(row.report,row.evidence);
    if(row.prompt_version!==WEIGHT_PROMPT)delete report.worthKnowing;
    return [{...row,report}];

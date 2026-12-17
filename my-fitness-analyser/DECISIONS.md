@@ -1,5 +1,14 @@
 # Decision register
 
+## 18 December 2026 · Let the evidence drive AI findings
+
+Journal gives the model relative weigh-ins and checked aggregate facts. The
+model chooses the finding and can teach a concept in its own words. Training
+can weigh competing signals and omit secondary copy that adds little. Keep
+fact attribution, numerical validation and safety checks at publication.
+Version generated reports while keeping current saved reports readable.
+See the [prompt audit](docs/REPORT_PROVIDER_TRIAL.md#prompt-audit-18-december-2026).
+
 ## 18 December 2026 · One AI sharing choice and educational Journal insights
 
 Account owns the consent revision for Journal, Training and set review. Members
