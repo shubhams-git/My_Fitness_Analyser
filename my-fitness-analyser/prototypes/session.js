@@ -47,7 +47,7 @@ export function invalidateFor(url){
   const {pathname,searchParams}=new URL(url,location.origin);
   const route=searchParams.get('route');
   if(['password','logout','login'].includes(route)){clearSnapshots();return;}
-  if(['ai-consent','ai-review','weight-ai','weight-ai-consent','mass-preview'].includes(route)||pathname==='/api/mass/preview')return;
+  if(['ai-consent','ai-review','weight-ai','mass-preview'].includes(route)||pathname==='/api/mass/preview')return;
   if(route==='screenshots'){invalidate(['account']);return;}
   if(route==='garmin-connection'){invalidate(['account','training','activity','journal']);return;}
   if(pathname==='/api/garmin/sync'){invalidate(['training','activity','journal']);return;}

@@ -14,7 +14,7 @@ import { CloudJournal,journalProjection,localDay } from './journal.mjs';
 import { WeightIntelligence } from './weight-intelligence.mjs';
 import { TrainingIntelligence,recentStrength } from './intelligence.mjs';
 import { projectActivities } from './activities.mjs';
-import { RecordedAnalysis } from './openrouter-analysis.mjs';
+import { aiSharing, RecordedAnalysis, setAiSharing } from './openrouter-analysis.mjs';
 
 export async function readBody(request,limit=3.5*1024*1024){
   if(request.body!==undefined){const bytes=Buffer.isBuffer(request.body)?request.body:Buffer.from(typeof request.body==='string'?request.body:JSON.stringify(request.body));if(bytes.length>limit)throw new CloudError(413,'Choose a file smaller than 3.5 MB.');return bytes;}
@@ -98,17 +98,18 @@ export async function privateHandler(request,response,route,{configReader=cloudC
       }else throw new CloudError(400,'Choose a coaching setting to update.');
       send(200,{saved:true});return;
     }
-    if(['weight-ai','weight-ai-consent','ai-consent','ai-review'].includes(route)&&['GET','POST'].includes(request.method)){
+    if(route==='ai-consent'&&['GET','POST'].includes(request.method)){
+      const saved=request.method==='GET'?await aiSharing(api):await setAiSharing(api,JSON.parse((await readBody(request,4096)).toString()));
+      if(request.method==='POST'&&saved.enabled)
+        await cloudWorkouts(api).then(state=>queueLifts(api,state,env)).catch(()=>null);
+      send(200,saved);return;
+    }
+    if(['weight-ai','ai-review'].includes(route)&&['GET','POST'].includes(request.method)){
       const kind=route.startsWith('weight-')?'weight':'training';
       const engine=kind==='weight'?new WeightIntelligence(api,{env}):new TrainingIntelligence(api,library,{env,wholeTraining:true,durable:true,decisionEvidence:true});
       const analysis=new RecordedAnalysis(api,kind,()=>engine.context(),{env,fetcher:analysisFetcher});
       const params=new URL(request.url,'https://app.invalid').searchParams;
-      if(route.endsWith('-consent')){
-        const setting=request.method==='GET'?await analysis.preference():await analysis.setPreference(JSON.parse((await readBody(request,4096)).toString()));
-        if(kind==='training'&&request.method==='POST'&&setting.enabled)
-          await cloudWorkouts(api).then(state=>queueLifts(api,state,env)).catch(()=>null);
-        send(200,setting);
-      }else if(request.method==='POST'&&params.get('enrich')==='1'){
+      if(request.method==='POST'&&params.get('enrich')==='1'){
         const body=JSON.parse((await readBody(request,4096)).toString());
         send(200,await analysis.enhance(body?.evidenceHash));
       }else{

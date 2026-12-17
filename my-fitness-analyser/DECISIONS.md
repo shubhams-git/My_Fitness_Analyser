@@ -1,5 +1,13 @@
 # Decision register
 
+## 18 December 2026 · One AI sharing choice and educational Journal insights
+
+Account owns the consent revision for Journal, Training and set review. Members
+approve the combined notice once before sharing under the broader scope.
+Journal builds comparisons from measured days, then asks GLM to interpret the
+strongest supported pattern. The app validates the fact references and adds a
+reviewed lesson matched to the result. See [F12](features/F12-continuous-weight-intelligence.md#educational-journal-insights-18-december-2026).
+
 ## 18 December 2026 · Hosted AI routing and refresh
 
 Training prefers Amazon Ergo on the verified Vercel free-credit route when the

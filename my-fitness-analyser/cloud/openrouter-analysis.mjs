@@ -1,7 +1,7 @@
 import { decisionPrompt, decisionReport, coachingResponseSchema, normalizeDecisionDraft, providerEvidence, recordedDecision, salvageDecisionFindings, validateDecision } from '../analysis/coaching-decision.mjs';
 import { createHash } from 'node:crypto';
-import { assembleEnrichment, enrichmentRequest, ENRICHMENT_INSTRUCTIONS, ENRICHMENT_VERSION, recordedEnrichment } from '../analysis/report-enrichment.mjs';
-import { ERGO_TRAINING_DISCLOSURE, OPENROUTER_DISCLOSURE } from '../prototypes/analysis-consent.js';
+import { journalInsight, journalDraftSchema, journalPrompt, validateJournalDraft, JOURNAL_INSIGHT_VERSION } from '../analysis/journal-insight.mjs';
+import { AI_SHARING_DISCLOSURE } from '../prototypes/analysis-consent.js';
 import { CloudError } from './supabase.mjs';
 import { requestErgo } from './vercel-coaching.mjs';
 
@@ -53,33 +53,32 @@ export function freeCompletion(result, route) {
     typeof choice.message?.content === 'string' ? choice.message.content : null;
 }
 
-export function weightSelectionPayload(task) {
-  const schema = { type: 'object', additionalProperties: false, required: ['observation', 'action'], properties: {
-    observation: { type: 'string', enum: task.cards.map(card => card.id) },
-    action: { type: 'string', enum: [...new Set(task.cards.flatMap(card => Object.keys(card.actions)))] }
-  } };
+export function journalPayload(task) {
+  const patterns = task.patterns.map(({ id, headline, interpretation, factIds, lessonTitle }) =>
+    ({ id, headline, interpretation, lessonTitle, evidence: task.facts.filter(fact => factIds.includes(fact.id)) }));
   return { model: glmRoute.model, provider: freeProvider(glmRoute), reasoning: glmRoute.reasoning, max_tokens: 1024,
     messages: [
-      { role: 'system', content: ENRICHMENT_INSTRUCTIONS + ' The available cards have already been screened for relevance. Choose the most useful card and one of its listed actions.' },
-      { role: 'user', content: JSON.stringify(task.input) }
+      { role: 'system', content: journalPrompt },
+      { role: 'user', content: JSON.stringify(patterns) }
     ],
-    response_format: { type: 'json_schema', json_schema: { name: 'fitness_report', strict: true, schema } }
+    response_format: { type: 'json_schema', json_schema: { name: 'journal_insight', strict: true, schema: journalDraftSchema(task) } }
   };
 }
 
-async function select(task, key, fetcher, allowed, signal) {
+async function draftJournal(task, key, fetcher, allowed, signal) {
   if (!await eligibleRoute(fetcher, AbortSignal.any([signal, AbortSignal.timeout(5000)])) || !await allowed() || signal.aborted)
     return { error: 'The free Journal model is unavailable.' };
   const response = await fetcher(root + '/chat/completions', {
     method: 'POST', redirect: 'error', signal,
     headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
-    body: JSON.stringify(weightSelectionPayload(task))
+    body: JSON.stringify(journalPayload(task))
   });
   if (!response.ok) return coachingHttpError(response);
   const content = freeCompletion(await response.json(), glmRoute);
   try {
     const selection = JSON.parse(content);
-    if (assembleEnrichment(selection, task)) return { selection };
+    validateJournalDraft(selection, task);
+    return { selection };
   } catch { /* Preserve the saved or recorded insight on invalid output. */ }
   return { error: 'The model did not return a valid weight insight.' };
 }
@@ -189,6 +188,22 @@ export async function coach(pack, key, fetcher, allowed, route = trainingRoutes[
   }
 }
 
+export async function aiSharing(api) {
+  const [pref] = await api.json(`/rest/v1/ai_preferences?owner_id=eq.${api.config.owner}&select=enabled,disclosure_version,revision`);
+  return {
+    enabled: pref?.enabled === true && pref.disclosure_version === AI_SHARING_DISCLOSURE,
+    revision: Number(pref?.revision ?? 0), disclosureVersion: AI_SHARING_DISCLOSURE,
+    needsReview: Boolean(pref?.enabled && pref.disclosure_version !== AI_SHARING_DISCLOSURE)
+  };
+}
+
+export async function setAiSharing(api, { enabled, disclosureVersion } = {}) {
+  if (typeof enabled !== 'boolean') throw new CloudError(400, 'Choose whether to allow AI sharing.');
+  if (disclosureVersion !== AI_SHARING_DISCLOSURE)
+    throw new CloudError(409, 'Reload Account and review the current AI sharing notice.');
+  return api.json('/rest/v1/rpc/set_ai_preference', { method: 'POST', body: { allow_analysis: enabled, disclosure: disclosureVersion } });
+}
+
 export class RecordedAnalysis {
   constructor(api, kind, context, { env = process.env, fetcher = fetch } = {}) {
     this.api = api;
@@ -196,52 +211,34 @@ export class RecordedAnalysis {
     this.context = context;
     this.keys = openRouterKeys(env);
     this.fetcher = fetcher;
-    this.disclosure = OPENROUTER_DISCLOSURE[kind];
     if (kind === 'training' && env.FITNESS_VERCEL_FREE_GATEWAY_VERIFIED === '1')
       this.ergoKey = env.AI_GATEWAY_API_KEY?.trim();
   }
-  async preference() {
-    const table = this.kind === 'training' ? 'ai_preferences' : 'weight_ai_preferences';
-    const [pref] = await this.api.json(`/rest/v1/${table}?owner_id=eq.${this.api.config.owner}&select=enabled,disclosure_version,revision`);
-    const ergoSharing = this.kind === 'training' && pref?.disclosure_version === ERGO_TRAINING_DISCLOSURE;
-    return { enabled: ergoSharing || pref?.disclosure_version === this.disclosure ? pref.enabled : pref?.enabled === false ? false : null,
-      revision: Number(pref?.revision ?? 0), disclosureVersion: this.ergoKey ? ERGO_TRAINING_DISCLOSURE : this.disclosure,
-      ...(this.kind === 'training' ? { ergoSharing: Boolean(ergoSharing && pref.enabled),
-        needsReview: Boolean(pref?.enabled && !ergoSharing && pref.disclosure_version !== this.disclosure) } : {}) };
-  }
-  async setPreference({ enabled, disclosureVersion } = {}) {
-    if (typeof enabled !== 'boolean') throw new CloudError(400, 'Choose whether to allow AI sharing.');
-    const disclosure = this.ergoKey ? ERGO_TRAINING_DISCLOSURE : this.disclosure;
-    if (enabled && disclosureVersion !== disclosure) throw new CloudError(409,
-      this.ergoKey ? 'Reload and review the current AI sharing notice.' : 'Reload and review the current OpenRouter sharing notice.');
-    const rpc = this.kind === 'training' ? 'set_ai_preference' : 'set_weight_ai_preference';
-    const saved = await this.api.json('/rest/v1/rpc/' + rpc, { method: 'POST', body: { allow_analysis: enabled, disclosure } });
-    return this.kind === 'training' ? { ...saved, ergoSharing: enabled && disclosure === ERGO_TRAINING_DISCLOSURE } : saved;
-  }
+  preference() { return aiSharing(this.api); }
   fingerprint(hash) {
-    const version = this.kind === 'training' ? coachingCacheVersion : [ENRICHMENT_VERSION];
+    const version = this.kind === 'training' ? coachingCacheVersion : [JOURNAL_INSIGHT_VERSION];
     return createHash('sha256').update(JSON.stringify([hash, ...version])).digest('hex');
   }
   rpc(name, body) {
     return this.api.json('/rest/v1/rpc/' + name, { method: 'POST', body });
   }
   async status({ settings = false, summary = false } = {}) {
-    const consent = await this.preference().catch(() => ({ enabled: null, revision: 0, disclosureVersion: this.disclosure }));
+    const consent = await this.preference().catch(() => ({ enabled: false, revision: 0, disclosureVersion: AI_SHARING_DISCLOSURE }));
     const base = { consent, configured: Boolean(this.keys.length || this.ergoKey), job: null,
       ...(settings && this.kind === 'training' ? { routes: this.keys.length ? trainingRoutes.map(route => route.model) : [] } : {}),
       ...(this.kind === 'training' && this.ergoKey ? { ergoConfigured: true } : {}) };
     if (settings || summary) return { ...base, review: null };
     const { pack } = await this.context();
-    const task = this.kind === 'training' ? null : enrichmentRequest(this.kind, pack);
-    const review = { report: this.kind === 'training' ? recordedDecision(pack) : task.report, evidence: pack.content, mapping: pack.mapping ?? {},
+    const task = this.kind === 'training' ? null : journalInsight(pack);
+    const review = { report: this.kind === 'training' ? recordedDecision(pack) : task.report,
+      evidence: task ? { facts: task.facts } : pack.content, mapping: pack.mapping ?? {},
       generatedAt: new Date().toISOString(), model: null, stale: false, fallback: 'recorded',
-      enrichment: task ? recordedEnrichment(task) : null };
+      insight: task?.patterns[0] ?? null };
     if (this.kind === 'training') {
       const blocked = !base.configured ? 'Training AI is unavailable. Your recorded brief is up to date.'
-        : consent.enabled !== true ? 'Enable Training sharing in AI settings to get a coaching brief.'
+        : consent.enabled !== true ? 'Allow AI data sharing in Account to get a coaching brief.'
         : pack.content.coachingDecision === 'pain' ? 'The recorded discomfort check-in guides this brief.'
-        : !hasTraining(pack.content) ? 'Add a workout or a plan to personalise your coaching brief.'
-        : !this.keys.length && !consent.ergoSharing ? 'Allow Ergo sharing in AI settings to get a coaching brief.' : null;
+        : !hasTraining(pack.content) ? 'Add a workout or a plan to personalise your coaching brief.' : null;
       if (consent.enabled === true && pack.content.coachingDecision !== 'pain' && hasTraining(pack.content)) {
         try {
           const saved = await this.rpc('read_openrouter_coaching',
@@ -251,23 +248,23 @@ export class RecordedAnalysis {
             const decision = validateDecision(saved.decision, facts, pack.content.coachingDecision);
             Object.assign(review, { report: decisionReport(decision, pack.hash, facts),
               attempt: saved.attempt, model: saved.attempt?.model, attempts: saved.attempts,
-              generatedAt: saved.generatedAt, fallback: null, enrichment: null });
+              generatedAt: saved.generatedAt, fallback: null });
           }
         } catch { /* The recorded brief remains usable. */ }
       }
       return { ...base, review, canEnhance: !blocked, blocked, coachingSettings: pack.coachingSettings };
     }
-    if (consent.enabled === true && task.cards.length) {
+    if (consent.enabled === true && task.patterns.length) {
       try {
         const saved = await this.rpc('read_openrouter_weight',
           { target_key: this.fingerprint(pack.hash), consent_version: consent.revision });
-        const enrichment = saved?.selection && assembleEnrichment(saved.selection, task);
-        if (enrichment) Object.assign(review, { enrichment, model: saved.model, generatedAt: saved.generatedAt, fallback: null });
+        if (saved?.selection) Object.assign(review, { insight: validateJournalDraft(saved.selection, task),
+          model: saved.model, generatedAt: saved.generatedAt, fallback: null });
       } catch { /* The recorded insight remains usable. */ }
     }
-    const blocked = !task.cards.length ? 'Your recorded insight is up to date. Add more recent readings for AI analysis.'
+    const blocked = !task.patterns.length ? 'Your recorded insight is up to date. More recent readings will help show a pattern.'
       : !base.configured ? 'Journal AI is unavailable. Your recorded insight is up to date.'
-      : consent.enabled !== true ? 'Allow weight sharing in AI settings to get an AI-selected insight.' : null;
+      : consent.enabled !== true ? 'Allow AI data sharing in Account for personalised analysis.' : null;
     return { ...base, review, canEnhance: !blocked, blocked, recordedDays: pack.content.observations?.length };
   }
   async enhance(expectedHash) {
@@ -277,13 +274,13 @@ export class RecordedAnalysis {
     try {
       if (!/^[a-f0-9]{64}$/.test(expectedHash || '')) throw new CloudError(400, 'Refresh the analysis from your record.');
       const consent = await this.preference();
-      const useErgo = this.ergoKey && consent.ergoSharing;
-      if (consent.enabled !== true) return stopped('Allow ' + subject + ' sharing in AI settings first.');
+      const useErgo = this.ergoKey && consent.enabled;
+      if (consent.enabled !== true) return stopped('Allow AI data sharing in Account first.');
       if (!this.keys.length && !useErgo) return stopped('AI analysis is currently unavailable.');
       const { pack } = await this.context();
       if (pack.hash !== expectedHash) return stopped('Your ' + subject + ' record changed. Try the update again.');
-      const task = this.kind === 'training' ? null : enrichmentRequest(this.kind, pack);
-      if (this.kind === 'training' ? !hasTraining(pack.content) || pack.content.coachingDecision === 'pain' : !task.cards.length) return null;
+      const task = this.kind === 'training' ? null : journalInsight(pack);
+      if (this.kind === 'training' ? !hasTraining(pack.content) || pack.content.coachingDecision === 'pain' : !task.patterns.length) return null;
       const args = { analysis_kind: this.kind, target_key: this.fingerprint(pack.hash), consent_version: consent.revision };
       const claim = await this.rpc('claim_openrouter_analysis', args);
       if (claim?.busy) return stopped('An analysis is already running. The result will be available when it finishes.');
@@ -340,15 +337,15 @@ export class RecordedAnalysis {
           return stopped('Another refresh or sharing change interrupted this brief.');
         return { evidenceHash: pack.hash, attempt, attempts, report, generatedAt: saved.generatedAt, model: attempt.model, fallback: null, enrichment: null };
       }
-      const signal = AbortSignal.timeout(18000);
-      const { selection } = await select(task, this.keys[claim.slot % this.keys.length], this.fetcher, allowed, signal);
+      const signal = AbortSignal.timeout(24000);
+      const { selection } = await draftJournal(task, this.keys[claim.slot % this.keys.length], this.fetcher, allowed, signal);
       if (!selection) return stopped('Journal AI could not complete the update. Your weight insight is still available.');
       if (!await sameEvidence()) return stopped('Your weight record changed during the request. Update your insight again.');
       const saved = { selection, model: glmRoute.model, generatedAt: new Date().toISOString() };
       published = await this.rpc('finish_openrouter_analysis', { ...leaseArgs, selection: saved });
       if (!published) return stopped('Another refresh or sharing change interrupted this insight.');
       return { evidenceHash: pack.hash, model: saved.model, generatedAt: saved.generatedAt,
-        fallback: null, enrichment: assembleEnrichment(selection, task) };
+        fallback: null, insight: validateJournalDraft(selection, task) };
     } catch (error) {
       if (error instanceof CloudError && error.status === 400) throw error;
       return stopped('The analysis could not complete. Your recorded data is still available.');

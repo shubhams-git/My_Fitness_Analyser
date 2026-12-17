@@ -106,7 +106,7 @@ test('legacy sharing cannot send a new hybrid packet, and strength-only weeks ca
  const old=await analysis.status();
  assert.equal(old.canEnhance,false);
  assert.equal(old.consent.needsReview,true);
- disclosure_version='openrouter-training-v3';
+ disclosure_version='fitness-ai-sharing-v1';
  assert.equal((await analysis.status()).canEnhance,true);
  assert.deepEqual((await analysis.status({settings:true})).routes,trainingRoutes.map(route=>route.model));
 });

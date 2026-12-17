@@ -1,5 +1,26 @@
 # Current state
 
+## 18 December 2026 · One AI sharing choice and deeper Journal insights
+
+Account → Privacy & display holds one AI data sharing switch for Journal,
+Training and background set review. Previous approvals wait for a member to
+approve the combined notice. Turning it off blocks both gateways and cancels
+queued set review.
+
+Journal now tests for a change between comparable periods, an unusual reading
+relative to the member's own readings or a short move against the longer trend.
+GLM writes the selected finding using verified fact references. The card
+includes a reviewed educational lesson, and the app can build the same
+comparisons from the recorded data when inference is unavailable.
+
+The foundation and cloud checks and 225 automated tests passed. Live GLM
+validated synthetic reversal, unusual-reading and countertrend examples.
+Phone-sized Chromium and WebKit checked the single Account control, Journal
+reload, both update paths and turning sharing off.
+
+Next action is to verify a signed-in member's first Journal update after they
+approve the combined notice on their physical iPhone.
+
 ## 18 December 2026 · Journal, Training and lift AI reliability
 
 Journal saves its validated weight selection for current evidence and consent.

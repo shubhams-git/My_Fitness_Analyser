@@ -113,8 +113,9 @@
   font: 700 1.0625rem/1.4 var(--font-body);
   margin: 0;
 }
-#ai-settings .ai-header { margin-bottom: 12px; }
-#ai-settings .ai-fine { margin-block: 8px; }
+.ac-ai-switch { min-width: 64px; }
+.ac-ai-switch[aria-checked="true"] { color: var(--color-accent); border-color: currentColor; }
+.ac-ai-details summary { display: list-item; align-content: center; min-height: 44px; cursor: pointer; }
 .ac-garmin {
   padding: 16px;
   margin-bottom: 12px;

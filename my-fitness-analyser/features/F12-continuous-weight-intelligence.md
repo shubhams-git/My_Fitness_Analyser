@@ -1,5 +1,26 @@
 # F12 — continuous weight trend and Gemini insight
 
+## Educational Journal insights · 18 December 2026
+
+Account → Privacy & display → AI data sharing covers both hosted gateways,
+Journal, Training and background set review. An earlier, narrower permission
+waits for a fresh approval. One consent revision gates new provider requests
+and publication. Turning sharing off clears queued lift payloads and leaves
+the recorded measurements available.
+
+Journal examines measured comparisons before requesting prose. It compares
+two non-overlapping four-week windows when each contains at least five recorded
+days spanning fourteen days. It also compares an unusual reading with the
+member's own short changes at the same interval, or counts short moves against
+the longer smoothed direction. The thresholds are display heuristics. GLM
+receives eligible patterns and their cited facts. It explains one pattern
+using the approved references. The app supplies the matching educational
+lesson and an optional source. [Cleveland Clinic on fluctuations](https://health.clevelandclinic.org/weight-fluctuations) ·
+[NHS guide to recording weight](https://www.england.nhs.uk/wp-content/uploads/2021/06/PRN00916-how-to-record-your-weight.pdf)
+
+Apply `20261218150000_unified_ai_sharing.sql` before promoting the new Account
+and Journal assets. Earlier sections describe the prior Gemini implementation.
+
 8 November 2026. Owner supplies MASS reference and explicitly requests a continuous
 curve across unrecorded days, sleek presentation and engineered Gemini analysis.
 This supersedes F11's broken raw-value line as the primary weight visualization.

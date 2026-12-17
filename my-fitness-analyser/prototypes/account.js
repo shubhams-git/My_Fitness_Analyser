@@ -1,7 +1,7 @@
 import {mountGoals} from './goals-view.js';
 import {mountZoneSettings} from './zone-settings.js';
 import { observeGarmin,privateJson,refreshView,startGarminCheck } from './session.js';
-import { mountCoaching } from './coaching.js';
+import { AI_SHARING_CHANGED, AI_SHARING_DISCLOSURE } from './analysis-consent.js';
 import { heartRateSources } from './coaching-content.js';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const chevron = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
@@ -75,10 +75,19 @@ const accountMarkup = `
   <section class="ac-group" id="privacy" tabindex="-1">
     <h2>Privacy & display</h2>
     <div class="ac-group-body">
-      <section id="ai-settings" tabindex="-1" aria-label="Training analysis preferences"></section>
-      <section class="ac-setting">
-        <h3>Weight analysis</h3><p>Manage OpenRouter sharing for weight insights in Journal.</p>
-        <a class="text-button" href="/journal#weight-insight">Manage weight analysis in Journal ${chevron}</a>
+      <section id="ai-settings" class="ac-setting" tabindex="-1" aria-labelledby="ai-sharing-title">
+        <div class="ac-card-heading">
+          <h3 id="ai-sharing-title">AI data sharing</h3>
+          <button id="ai-sharing-switch" class="secondary-button ac-ai-switch" type="button" role="switch"
+            aria-checked="false" aria-labelledby="ai-sharing-title" aria-describedby="ai-sharing-description" disabled>Loading…</button>
+        </div>
+        <p id="ai-sharing-description">Allow AI analysis in Journal, Training and Workouts through OpenRouter, Vercel AI Gateway and their model providers, including Amazon Bedrock.</p>
+        <details class="ac-ai-details"><summary>What is shared</summary>
+          <p>When you update an insight or brief, we share weight measurements and trends, or your weekly plan, recent workouts and splits, structured check-ins, goals, event name, heart-rate zones and recovery measurements.</p>
+          <p>Opening the app or saving workouts can also trigger set review using coded loads, reps and equipment types. Account identifiers, GPS routes and private notes stay private.</p>
+        </details>
+        <p id="ai-sharing-status" role="status"></p>
+        <button id="ai-sharing-retry" class="text-button" type="button" hidden>Try again</button>
       </section>
       <section class="ac-setting">
         <h3>Visual motion</h3><p>Reduce animations and use manual route replay.</p><div class="ac-controls"></div>
@@ -192,7 +201,47 @@ async function mountTrainingInputs(eventSection,sourceSection,signal){
 export function mountAccount({root,data,signal}){
 root.innerHTML=accountMarkup;
 const $=selector=>root.querySelector(selector);
-const coach=$('#ai-settings');
+const aiSwitch=$('#ai-sharing-switch'),aiStatus=$('#ai-sharing-status'),aiRetry=$('#ai-sharing-retry');
+const aiUrl='/api/private?route=ai-consent';
+let sharing,savingSharing=false;
+function showSharing(value){
+ sharing=value;
+ aiSwitch.setAttribute('aria-checked',String(value.enabled));
+ aiSwitch.textContent=value.enabled?'On':'Off';
+ aiRetry.hidden=true;
+}
+async function loadSharing(){
+ aiSwitch.disabled=true;
+ try{
+  const value=await privateJson(aiUrl,{signal});
+  if(signal.aborted)return;
+  showSharing(value);
+  aiStatus.textContent=value.needsReview?'Review the sharing details and turn on AI for all three features.':'';
+  aiSwitch.disabled=false;
+ }catch(error){
+  if(signal.aborted)return;
+  aiStatus.textContent=error.message;
+  aiRetry.hidden=false;
+ }
+}
+aiRetry.addEventListener('click',loadSharing);
+aiSwitch.addEventListener('click',async()=>{
+ if(!sharing||savingSharing)return;
+ savingSharing=true;
+ aiSwitch.disabled=true;
+ aiStatus.textContent='Saving your choice…';
+ try{
+  const value=await privateJson(aiUrl,{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({enabled:!sharing.enabled,disclosureVersion:AI_SHARING_DISCLOSURE})});
+  try{localStorage.setItem(AI_SHARING_CHANGED,String(Date.now()));}catch{}
+  if(!signal.aborted){
+   showSharing(value);
+   aiStatus.textContent=value.enabled?'AI data sharing is on.':'AI data sharing is off.';
+  }
+ }catch(error){if(!signal.aborted)aiStatus.textContent=error.message;}
+ finally{savingSharing=false;aiSwitch.disabled=false;}
+});
+addEventListener('storage',event=>{if(event.key===AI_SHARING_CHANGED&&!savingSharing)void loadSharing();},{signal});
 const exportLink=$('#export-record');
 const exportStatus=$('#export-status');
 exportLink.addEventListener('click',async event=>{
@@ -309,5 +358,5 @@ showProfile(data);
 void mountZoneSettings($('#running-zones'));
 void mountGoals($('#goals'));
 void mountTrainingInputs($('#upcoming-event'),$('#heart-rate-source'),signal);
-void mountCoaching(coach,{settings:true,signal});
+void loadSharing();
 }

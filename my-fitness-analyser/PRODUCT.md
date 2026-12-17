@@ -10,6 +10,7 @@ Turn running, strength, body-weight and recovery records into clear answers to: 
 
 ## Confirmed requirements
 
+- 18 December: one reversible AI data sharing control in Account covers Journal, Training and background set review across approved gateways. Journal should explain a personal pattern the chart alone can hide and teach the member how to interpret it.
 - Personal use, high professional quality, mobile-first and eventually online with private access.
 - 9 November: runner-first Training with dedicated deeper Progress; firm personalized coaching, concise conclusion/numbers/action and no repeated historic-data caveats. Gemini should reason deeply with rich evidence and strict bounded output. Ordinary likely explanations for short-term scale fluctuation are welcome; the scale does not measure fat or muscle change. Improve activation of invited runners, not public lead capture.
 - 8 November: continuous MASS-inspired smoothed weight trend across missing days, with actual readings distinct; a concise Gemini weight insight using explicit, reversible weight-specific sharing and strict evidence-linked output. No implied fat/muscle change or ideal weight-loss rate.
