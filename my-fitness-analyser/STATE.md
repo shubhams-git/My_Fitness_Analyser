@@ -18,6 +18,11 @@ validated synthetic reversal, unusual-reading and countertrend examples.
 Phone-sized Chromium and WebKit checked the single Account control, Journal
 reload, both update paths and turning sharing off.
 
+Supabase migration `20261218150000_unified_ai_sharing.sql` is live. Vercel
+deployment `dpl_ADG5QuVnByGqEnYqXHawQQDNymV8` serves the changes from
+`0dd6440`. Production serves the updated Account and Journal assets and
+requires member authentication for all AI routes.
+
 Next action is to verify a signed-in member's first Journal update after they
 approve the combined notice on their physical iPhone.
 
