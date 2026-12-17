@@ -271,7 +271,8 @@ Order the verified routes by repeatability, coaching quality and latency.
 Run the routing regression tests before promotion. Missing routes stop
 receiving training evidence automatically. New routes require explicit
 promotion after review.
-# Prompt audit · 18 December 2026
+
+## Prompt audit · 18 December 2026
 
 The hosted surfaces are Journal, Training, and background set notation review.
 This audit also covered the local synthetic lab, the older Gemini coaching and

@@ -18,6 +18,11 @@ Phone-sized Chromium and WebKit checked visible evidence, optional education,
 reload, and a Training result with no cue. The live provider checks used
 synthetic Journal, Training and set data.
 
+Production runs the prompt changes from `dda5d6c` on Vercel deployment
+`dpl_J7gdCb9ETzdG9R95bkBs7oTcz4mH`. Supabase migration
+`20261218190000_journal_analysis_size.sql` is applied. The production Journal
+serves the new evidence panel and the private analysis routes require sign-in.
+
 Next action is to check the revised Journal insight after a signed-in refresh
 on the owner's physical iPhone.
 
