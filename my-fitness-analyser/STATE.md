@@ -11,8 +11,14 @@ initiated request, and the database rejects concurrent refresh claims.
 
 The foundation and cloud configuration checks and all 223 automated tests
 passed. Real provider tests validated synthetic Journal, Training and lift
-responses. Phone-sized Chromium verified navigation, reload and recovery using
-synthetic application data. See the [research and verification notes](features/F05-training-intelligence.md#analysis-reliability-18-december-2026).
+responses. Phone-sized Chromium and WebKit verified navigation, reload and
+recovery using synthetic application data. See the [research and verification notes](features/F05-training-intelligence.md#analysis-reliability-18-december-2026).
+
+Supabase migration `20261218120000_analysis_refresh_leases.sql` is live.
+Vercel deployment `dpl_DstK89JF9YR8dCYdo9aCQo2R5tKa` serves commit `ff0c77f`.
+The production alias serves the updated Journal and Training assets and
+requires authentication for analysis and lift status requests. The prior
+deployment is `dpl_9x4KBr6Qoqr18EYxrUKmeXYafrGJ`.
 
 Next action is to verify the first signed-in production refresh on the owner's
 physical iPhone.
