@@ -4,13 +4,24 @@
 
 Training and Journal have a recorded-first background refresh with saved results
 independent of job state. Workouts can use the shared router for unresolved
-notation and reads locally parsed sets when there is no matching review. Mocked
-Chromium and WebKit flows exercised reload, failure fallback and a successful
-refresh. The database tests cover the observed Ergo/GLM failure, preserving the
-last result, recovery after lease expiry, evidence changes and consent revocation.
+notation and reads locally parsed sets when there is no matching review.
+
+Both migrations are applied to production. Training uses durable refresh with
+the qualified, guarded Ergo route. The compact Training prompt and bounded
+reasoning allowance passed all ten live synthetic cases, including event and
+weekly goal scenarios. The earlier output cap passed two of ten. GLM was
+ineligible and requests to the INTELLECT-4 and Liquid candidates returned 404
+with the configured routing rules. Journal and Workouts remain on their
+previous production routing while staged for their separate rollout gates.
+
+The 229 automated tests and the foundation and cloud configuration checks
+passed. Mocked mobile Chromium and WebKit flows exercised reload, failure
+fallback and successful refresh. Production checks confirmed the scheduler,
+application assets and private endpoint rejection of unauthenticated requests.
 See the [release gates](features/F05-training-intelligence.md#durable-analysis-refresh-20-december-2026).
 
-Next action is the Training production pilot with qualified routes.
+Next action is to time a signed-in Training refresh across close and reopen on
+the owner's physical iPhone before enabling the next surface.
 
 ## 20 December 2026 · Durable Garmin activity discovery
 

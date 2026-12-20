@@ -55,8 +55,8 @@ const reserve=async (_id,available,maximum)=>{
 const cases={training:trainingCases,weight:weightCases,lift:liftCases}[kind];
 for (const {name,evidence,value,input,expected} of cases){
   hold=0;
-  const {payload,decode}=kind==='lift'?liftAnalysisRequest(value,input):analysisJobRequest(kind,evidence);
-  const result=await attemptAnalysisRoute(route,{payload,decode,reserve,signal:AbortSignal.timeout(57000)});
+  const job=kind==='lift'?liftAnalysisRequest(value,input):analysisJobRequest(kind,evidence);
+  const result=await attemptAnalysisRoute(route,{...job,reserve,signal:AbortSignal.timeout(57000)});
   if(hold&&Number.isFinite(result.trace.creditCostUsd))reserved+=result.trace.creditCostUsd-hold;
   attempted++;
   const set=result.value?.exercises?.[0]?.sets?.[0];

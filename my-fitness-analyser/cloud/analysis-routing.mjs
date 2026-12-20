@@ -29,7 +29,7 @@ export function parseAnalysisDraft(content){
   try {return JSON.parse(content);} catch {throw new AnalysisDraftError('schema','json');}
 }
 
-export async function attemptAnalysisRoute(id,{payload,decode,allowed=async()=>true,reserve,env=process.env,
+export async function attemptAnalysisRoute(id,{payload,decode,ergoMaxTokens=payload.max_tokens,allowed=async()=>true,reserve,env=process.env,
   fetcher=fetch,signal=AbortSignal.timeout(60000),slot=0,ready=async()=>true}){
   const route=analysisRoutes[id],started=performance.now();
   let trace={model:route.model,provider:route.provider,gateway:route.gateway??'OpenRouter',sent:false};
@@ -44,7 +44,7 @@ export async function attemptAnalysisRoute(id,{payload,decode,allowed=async()=>t
     let content;
     if (id==='ergo'){
       const result=await requestErgo({key:env.AI_GATEWAY_API_KEY?.trim(),billingVerified:env.FITNESS_VERCEL_FREE_GATEWAY_VERIFIED==='1',
-        fetcher,allowed,signal,requestTimeout:40000,maxTokens:payload.max_tokens,reasoning:'low',
+        fetcher,allowed,signal,requestTimeout:40000,maxTokens:ergoMaxTokens,reasoning:'low',
         messages:payload.messages,responseFormat:payload.response_format,
         reserve:async (available,maximum)=>{const ok=await reserve(id,available,maximum);trace.sent=ok;return ok;}});
       const {error,retryAfter:delay,...info}=result.attempt;

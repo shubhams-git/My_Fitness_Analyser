@@ -72,7 +72,7 @@ export function analysisJobRequest(kind,job){
       {role:'user',content:JSON.stringify(job.input)}],response_format:{type:'json_schema',json_schema:{name:'training_brief',strict:true,schema}}},
     decode:content=>decodeTrainingDraft(content,job)};
   }
-  return {payload:{...journalPayload(job),model:undefined,provider:undefined,reasoning:undefined,max_tokens:2048},decode:content=>{
+  return {payload:{...journalPayload(job),model:undefined,provider:undefined,reasoning:undefined,max_tokens:2048},ergoMaxTokens:6144,decode:content=>{
     const draft=parseAnalysisDraft(content);
     if (!draft||typeof draft!=='object'||Array.isArray(draft))throw new AnalysisDraftError('schema','root');
     try{return decodeJournal(JSON.stringify({...draft,lesson:draft.lesson??null}),job);}
@@ -155,7 +155,7 @@ export async function runAnalysisRefresh(api,{id,capability},{env=process.env,fe
     Buffer.from(signature(secret,task.owner,task.kind,[task.evidenceHash,task.consentRevision,task.revision,task.input]),'hex'))){
     await finish(null,null,null,'invalid-evidence');return;
   }
-  const {payload,decode}=analysisJobRequest(task.kind,task.input);
+  const request=analysisJobRequest(task.kind,task.input);
   const routes=configuredAnalysisRoutes(task.kind,task.routes??[],env).filter(route=>!task.reserved.includes(route));
   const reserve=(route,available=null,maximum=null)=>rpc(api,'reserve_analysis_attempt',{
     ...args,route_id:route,available_usd:available,maximum_usd:maximum});
@@ -163,7 +163,7 @@ export async function runAnalysisRefresh(api,{id,capability},{env=process.env,fe
   for(const route of routes){
     const ms=Date.parse(task.deadline)-Date.now()-1500;
     if(ms<2500||remaining===0)break;
-    const result=await attempt(route,{payload,decode,env,fetcher,reserve,signal:AbortSignal.timeout(Math.min(ms,53000)),
+    const result=await attempt(route,{...request,env,fetcher,reserve,signal:AbortSignal.timeout(Math.min(ms,53000)),
       ready:route_id=>rpc(api,'analysis_route_ready',{route_id}),slot:parseInt(id.slice(0,8),16)+task.reserved.length});
     if(result.trace.sent)remaining--;
     const finishResult=await finish(route,jsonCopy(result.trace),result.value?toResult(task.kind,task.input,result.value,result.trace):null,
