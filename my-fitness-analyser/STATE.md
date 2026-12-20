@@ -5,8 +5,19 @@
 Garmin recent checks, FIT imports, history, and recovery now run independently.
 Account can request a fresh check. Training and Sessions show a pending Garmin
 summary while the original arrives. New Garmin writes use one row per recording
-and preserve existing IDs, originals, and check-in revisions. The foundation,
-cloud configuration, and 225 automated tests passed. See the
+and preserve existing IDs, originals, and check-in revisions.
+
+Production serves commit `014cca3` on Vercel deployment
+`dpl_8SnnKYqythUgsSphMScUa6qt1tmu`. Both migrations are applied. The scheduled
+worker checked both connections without a browser session, saved or refreshed
+14 recordings, and verified private originals for all 14. Five activities were
+missing from the previous library, including two runs. No FIT files were pending
+after the initial catch-up. The latest run returned by the owner's Garmin API
+appeared in the authenticated Training projection.
+
+The foundation, cloud configuration, and 225 automated tests passed. Mobile-sized
+Chromium and WebKit exercised pending summaries, the completed-recording refresh,
+and **Check now** with synthetic inputs. See the
 [feature and deployment sequence](features/F04-garmin-local-sync.md#background-sync-20-december-2026).
 
 Next action is to verify a newly saved watch activity on a physical iPhone.
@@ -644,7 +655,3 @@ Work stays on master; no new branch for this increment.
   declined accounts never trigger personal Gemini calls. See F08 for exact tests.
 - Standalone weight insight has its own sharing choice and explicit Generate/Update
   action. Cross-domain running/strength/body coaching remains a later workstream.
-
-## Next action
-
-Verify a fresh Garmin recording through app close and reopen on a signed-in physical iPhone in Safari.
