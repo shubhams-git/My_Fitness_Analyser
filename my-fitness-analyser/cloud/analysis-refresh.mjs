@@ -1,0 +1,164 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { evidenceHash } from '../analysis/coaching-evidence.mjs';
+import { COACHING_DECISION_PROMPT_VERSION, coachingResponseSchema, decisionPrompt, decisionReport,
+  normalizeDecisionDraft, providerEvidence, validateDecision } from '../analysis/coaching-decision.mjs';
+import { JOURNAL_INSIGHT_VERSION, journalInsight, validateJournalDraft } from '../analysis/journal-insight.mjs';
+import { decodeJournal, journalPayload } from './openrouter-analysis.mjs';
+import { AnalysisDraftError, attemptAnalysisRoute, configuredAnalysisRoutes, parseAnalysisDraft } from './analysis-routing.mjs';
+import { openGarminKey, sealGarminKey } from './garmin-credentials.mjs';
+import { CloudError } from './supabase.mjs';
+import { rpc } from './lift-records.mjs';
+
+const hex=/^[0-9a-f]{64}$/i;
+export const analysisJobId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const signingKey=env=>env.ANALYSIS_JOB_SIGNING_KEY||env.GARMIN_CREDENTIAL_ENCRYPTION_KEY;
+const jsonCopy=data=>JSON.parse(JSON.stringify(data));
+const ticketScope=(owner,kind)=>`analysis-ticket:v1:${owner}:${kind}`;
+const signature=(secret,owner,kind,input)=>createHmac('sha256',secret).update('analysis-refresh:v1:')
+  .update(evidenceHash([owner,kind,input])).digest('hex');
+
+// Keep decisive comparisons, the next planned work and recent context. Facts
+// selected here are the only facts a model may cite in its result.
+export function trainingJobEvidence(content,mapping){
+  const weeks=content.trainingPlan;
+  const {input,facts}=providerEvidence({...content,
+    sessions:content.sessions.filter(s=>s.kind==='run').slice(0,5),otherWorkouts:(content.otherWorkouts??[]).slice(0,4),
+    ...(weeks?{trainingPlan:{...weeks,week:weeks.week?.slice(0,8),recent:weeks.recent?.slice(0,5)}}:{})});
+  const priority = id => /^(goal\.event|goal\.weekly|safety\.|recoveryShift\.|pattern\.|plan\.(next|repeat|recorded|required|completed)|athlete\.)/.test(id)?0:
+    /^s\d+\.(distanceM|paceSPerKm|hrBpm|effort|daysAgo|halfPaceChange|halfHrChange|closingSplit|splitChange|intentZone)$/.test(id)?1:2;
+  const selected=[...facts].sort((a,b)=>priority(a.id)-priority(b.id)).slice(0,105);
+  const visible=new Set(selected.map(f=>f.id.split('.')[0]));
+  return {decision:content.coachingDecision,facts:selected,mapping:Object.fromEntries(Object.entries(mapping??{}).filter(([id])=>visible.has(id))),
+    input:{...input,facts:selected.map(f=>`${f.id} = ${f.value} ${f.unit}`).join('\n')}};
+}
+
+function weightJobEvidence(pack){
+  const {facts,observations}=journalInsight(pack);
+  return {facts,observations};
+}
+
+export function decodeTrainingDraft(content,{facts,decision}){
+  const draft=parseAnalysisDraft(content);
+  if (!draft||typeof draft!=='object'||Array.isArray(draft))throw new AnalysisDraftError('schema','root');
+  const {headline,explanation,nextAction,signalFactId,evidenceFactIds}=draft;
+  const check=(extra={})=>validateDecision(normalizeDecisionDraft({headline,explanation,nextAction,signalFactId,evidenceFactIds,
+    cue:'',findings:[],insight:null,...extra},facts),facts,decision);
+  let saved;
+  try {saved=check();}catch(error){
+    const schema=/^Coaching JSON /.test(error.message);
+    const location=error.message.match(/^(headline|explanation|nextAction|cue)\b|^Coaching JSON \/(\w+)/);
+    throw new AnalysisDraftError(schema?'schema':'evidence',location?.[1]??location?.[2]??'core');
+  }
+  if (typeof draft.cue==='string'&&draft.cue)try {saved=check({cue:draft.cue});}catch { /* Optional cue. */ }
+  for (const finding of Array.isArray(draft.findings)?draft.findings.slice(0,2):[]){
+    try {saved=check({cue:saved.cue,findings:[...saved.findings,finding]});}catch { /* Optional finding. */ }
+  }
+  if(draft.insight)try {saved=check({cue:saved.cue,findings:saved.findings,insight:draft.insight});}catch { /* Optional lesson. */ }
+  return saved;
+}
+
+export function analysisJobRequest(kind,job){
+  if (kind==='training'){
+    const schema=coachingResponseSchema(job.facts,job.decision);
+    return {payload:{max_tokens:4096,messages:[{role:'system',content:decisionPrompt+
+      '\nLead with the verdict. Aim for sixty words of explanation and thirty words for the next action. Include optional material only when it changes what the athlete understands.'},
+      {role:'user',content:JSON.stringify(job.input)}],response_format:{type:'json_schema',json_schema:{name:'training_brief',strict:true,schema}}},
+    decode:content=>decodeTrainingDraft(content,job)};
+  }
+  return {payload:{...journalPayload(job),model:undefined,provider:undefined,reasoning:undefined,max_tokens:2048},decode:content=>{
+    const draft=parseAnalysisDraft(content);
+    if (!draft||typeof draft!=='object'||Array.isArray(draft))throw new AnalysisDraftError('schema','root');
+    try{return decodeJournal(JSON.stringify({...draft,lesson:draft.lesson??null}),job);}
+    catch{throw new AnalysisDraftError('evidence','finding');}
+  }};
+}
+
+function toResult(kind,job,value,trace){
+  const base={attempt:trace,model:trace.model,generatedAt:new Date().toISOString(),evidence:{facts:job.facts}};
+  if(kind==='training')return {...base,promptVersion:COACHING_DECISION_PROMPT_VERSION,decision:value,mapping:job.mapping};
+  return {...base,promptVersion:JOURNAL_INSIGHT_VERSION,selection:value};
+}
+
+function savedReview(kind,saved){
+  const {evidenceHash:hash,result}=saved;
+  if(kind==='training')return {...result,report:decisionReport(result.decision,hash,result.evidence.facts)};
+  return {...result,report:{evidenceHash:hash},insight:validateJournalDraft(result.selection,result.evidence)};
+}
+
+export async function readAnalysisRefresh(api,kind,env,{jobId=null,statusOnly=false}={}){
+  if (!hex.test(signingKey(env)||''))return {mode:'legacy'};
+  // A database failure after rollout leaves the recorded analysis available.
+  return await rpc(api,'analysis_refresh_view',{subject:kind,job_id:jobId,status_only:statusOnly}).catch(()=>null)??{mode:'recorded'};
+}
+
+export async function analysisRefreshStatus(engine,policy,{settings=false,env=process.env}={}){
+  const {kind,api}=engine;
+  const context=settings?null:await engine.context();
+  const state=await engine.status({settings,context});
+  if(settings)return state;
+  const {pack}=context;
+  const routes=configuredAnalysisRoutes(kind,policy.routes??[],env);
+  const saved=policy.saved;
+  let previous;
+  if(state.consent.enabled&&saved?.result){
+    try {
+      const enriched=savedReview(kind,saved);
+      if(saved.evidenceHash===pack.hash){
+        state.review=kind==='training'?{...state.review,report:enriched.report,attempt:enriched.attempt,model:enriched.model,
+          generatedAt:enriched.generatedAt,fallback:null}:{...state.review,insight:enriched.insight,model:enriched.model,
+          generatedAt:enriched.generatedAt,fallback:null};
+      }else previous=enriched;
+    }catch { /* Existing recorded or matching legacy result is still usable. */ }
+  }
+  const canEnhance=state.canEnhance&&policy.mode==='durable'&&routes.length>0&&policy.revision;
+  let ticket;
+  if(canEnhance){
+    const envelope={hash:pack.hash,consentRevision:state.consent.revision,revision:policy.revision,
+      until:Date.now()+15*60*1000,evidence:kind==='training'?trainingJobEvidence(pack.content,pack.mapping):weightJobEvidence(pack)};
+    const body=JSON.stringify(envelope);
+    if(Buffer.byteLength(body)<=42000)ticket=sealGarminKey(body,ticketScope(api.config.owner,kind),signingKey(env));
+  }
+  return {...state,asyncRefresh:true,canEnhance:Boolean(ticket),ticket,job:policy.job??null,previous,
+    blocked:state.blocked??(ticket?null:'AI is unavailable. Your recorded analysis is ready.')};
+}
+
+export async function enqueueAnalysisRefresh(api,kind,{ticket,evidenceHash:hash},env){
+  if(typeof ticket!=='string'||ticket.length>60000||!hex.test(hash??''))throw new CloudError(400,'Reload your analysis and try again.');
+  let envelope;
+  try {envelope=JSON.parse(openGarminKey(ticket,ticketScope(api.config.owner,kind),signingKey(env)));}
+  catch {throw new CloudError(400,'Reload your analysis and try again.');}
+  if(envelope.until<Date.now()||envelope.hash!==hash)return {state:'cancelled',reason:'evidence-changed'};
+  return await rpc(api,'enqueue_analysis_refresh',{subject:kind,target_hash:hash,consent_version:envelope.consentRevision,
+    source_version:envelope.revision,evidence_input:envelope.evidence,
+    signed_input:signature(signingKey(env),api.config.owner,kind,[hash,envelope.consentRevision,envelope.revision,envelope.evidence])})
+    ??{state:'recorded',reason:'unavailable'};
+}
+
+export async function runAnalysisRefresh(api,{id,capability},{env=process.env,fetcher=fetch,attempt=attemptAnalysisRoute}={}){
+  const task=await rpc(api,'claim_analysis_refresh',{job_id:id,capability});
+  if(!task)return;
+  const args={job_id:id,worker_lease:task.lease};
+  const finish=(route,trace,output,reason,retry=0)=>rpc(api,'finish_analysis_attempt',{
+    ...args,route_id:route,trace,output,final_reason:reason,retry_seconds:retry});
+  const secret=signingKey(env);
+  if(!hex.test(secret??'')||!hex.test(task.signature??'')||!timingSafeEqual(Buffer.from(task.signature,'hex'),
+    Buffer.from(signature(secret,task.owner,task.kind,[task.evidenceHash,task.consentRevision,task.revision,task.input]),'hex'))){
+    await finish(null,null,null,'invalid-evidence');return;
+  }
+  const {payload,decode}=analysisJobRequest(task.kind,task.input);
+  const routes=configuredAnalysisRoutes(task.kind,task.routes??[],env).filter(route=>!task.reserved.includes(route));
+  const reserve=(route,available=null,maximum=null)=>rpc(api,'reserve_analysis_attempt',{
+    ...args,route_id:route,available_usd:available,maximum_usd:maximum});
+  let remaining=Math.max(0,2-task.reserved.length);
+  for(const route of routes){
+    const ms=Date.parse(task.deadline)-Date.now()-1500;
+    if(ms<2500||remaining===0)break;
+    const result=await attempt(route,{payload,decode,env,fetcher,reserve,signal:AbortSignal.timeout(Math.min(ms,53000)),
+      ready:route_id=>rpc(api,'analysis_route_ready',{route_id}),slot:parseInt(id.slice(0,8),16)+task.reserved.length});
+    if(result.trace.sent)remaining--;
+    const finishResult=await finish(route,jsonCopy(result.trace),result.value?toResult(task.kind,task.input,result.value,result.trace):null,
+      null,result.retrySeconds);
+    if(!finishResult||finishResult.state!=='running')return;
+  }
+  await finish(null,null,null,'provider-unavailable');
+}

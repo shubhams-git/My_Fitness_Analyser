@@ -1,5 +1,14 @@
 # Decision register
 
+## 20 December 2026 · Durable, recorded-first analysis
+
+Training and Journal keep their current recorded insight and submit optional AI
+updates through member-scoped jobs. Evidence and consent revisions guard both
+transmission and publication. A failed provider attempt never replaces the last
+validated result. Workouts keeps local parsing as the basis for recorded sets and
+sends only unresolved notation when a route qualifies. Operation and promotion
+gates are recorded in [F05](features/F05-training-intelligence.md#durable-analysis-refresh-20-december-2026).
+
 ## 20 December 2026 · Separate Garmin discovery from recording import
 
 Run Personal API discovery from a durable database schedule and let a signed-in

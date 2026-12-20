@@ -6,10 +6,9 @@ import {shiftDay} from '../prototypes/goal-model.js';
 export function joinRecords(state,options,db={},local=false){
   const context=makeContext(state,options,db),analysis=Object.create(null);
   for(const row of buildLifts(state)){
-    const record=local?{...row,status:'parsed'}:db.analysis?.[row.id];
-    if(record?.hash===row.hash&&Array.isArray(record.value?.exercises)){
-      analysis[row.id]={exercises:record.value.exercises,status:record.status,model:record.model};
-    }
+    const record=local?null:db.analysis?.[row.id];
+    analysis[row.id]=record?.hash===row.hash&&Array.isArray(record.value?.exercises)?
+      {exercises:record.value.exercises,status:record.status,model:record.model}:{exercises:row.value.exercises,status:'parsed'};
   }
   return {...context,analysis};
 }

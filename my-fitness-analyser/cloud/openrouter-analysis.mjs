@@ -53,13 +53,13 @@ export function freeCompletion(result, route) {
     typeof choice.message?.content === 'string' ? choice.message.content : null;
 }
 
-export function journalPayload(task) {
+export function journalPayload(task, route = glmRoute) {
   const evidence = {
     observationColumns: ['reference', 'daysBeforeLatest', 'scaleKg', 'smoothedKg'],
     observations: task.observations,
     facts: task.facts.filter(fact => !fact.id.startsWith('reading.'))
   };
-  return { model: glmRoute.model, provider: freeProvider(glmRoute), reasoning: glmRoute.reasoning, max_tokens: 1536,
+  return { model: route.model, provider: freeProvider(route), ...(route.reasoning ? {reasoning:route.reasoning} : {}), max_tokens: 1536,
     messages: [
       { role: 'system', content: journalPrompt },
       { role: 'user', content: JSON.stringify(evidence) }
@@ -68,7 +68,7 @@ export function journalPayload(task) {
   };
 }
 
-function decodeJournal(content, task) {
+export function decodeJournal(content, task) {
   const selection = JSON.parse(content);
   if (!Object.hasOwn(selection,'lesson')) throw Error('Return headline, interpretation, evidenceFactIds and lesson.');
   const insight = validateJournalDraft(selection, task);
@@ -245,13 +245,13 @@ export class RecordedAnalysis {
   rpc(name, body) {
     return this.api.json('/rest/v1/rpc/' + name, { method: 'POST', body });
   }
-  async status({ settings = false, summary = false } = {}) {
+  async status({ settings = false, summary = false, context } = {}) {
     const consent = await this.preference().catch(() => ({ enabled: false, revision: 0, disclosureVersion: AI_SHARING_DISCLOSURE }));
     const base = { consent, configured: Boolean(this.keys.length || this.ergoKey), job: null,
       ...(settings && this.kind === 'training' ? { routes: this.keys.length ? trainingRoutes.map(route => route.model) : [] } : {}),
       ...(this.kind === 'training' && this.ergoKey ? { ergoConfigured: true } : {}) };
     if (settings || summary) return { ...base, review: null };
-    const { pack } = await this.context();
+    const { pack } = context ?? await this.context();
     const task = this.kind === 'training' ? null : journalInsight(pack);
     const review = { report: this.kind === 'training' ? recordedDecision(pack) : task.report,
       evidence: task ? { facts: task.facts } : pack.content, mapping: pack.mapping ?? {},

@@ -15,6 +15,7 @@ import { WeightIntelligence } from './weight-intelligence.mjs';
 import { TrainingIntelligence,recentStrength } from './intelligence.mjs';
 import { projectActivities } from './activities.mjs';
 import { aiSharing, RecordedAnalysis, setAiSharing } from './openrouter-analysis.mjs';
+import { analysisJobId, analysisRefreshStatus, enqueueAnalysisRefresh, readAnalysisRefresh } from './analysis-refresh.mjs';
 
 export async function readBody(request,limit=3.5*1024*1024){
   if(request.body!==undefined){const bytes=Buffer.isBuffer(request.body)?request.body:Buffer.from(typeof request.body==='string'?request.body:JSON.stringify(request.body));if(bytes.length>limit)throw new CloudError(413,'Choose a file smaller than 3.5 MB.');return bytes;}
@@ -106,15 +107,24 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     }
     if(['weight-ai','ai-review'].includes(route)&&['GET','POST'].includes(request.method)){
       const kind=route.startsWith('weight-')?'weight':'training';
+      const params=new URL(request.url,'https://app.invalid').searchParams;
+      const summary=params.get('view')==='job',settings=params.get('view')==='settings';
+      const jobId=params.get('id');
+      if(jobId&&!analysisJobId.test(jobId))throw new CloudError(400,'Unknown analysis job.');
+      const policy=await readAnalysisRefresh(api,kind,env,{jobId,statusOnly:summary||settings||params.get('enrich')==='1'});
+      if(policy.mode!=='legacy'&&summary){send(200,{job:policy.job??null});return;}
       const engine=kind==='weight'?new WeightIntelligence(api,{env}):new TrainingIntelligence(api,library,{env,wholeTraining:true,durable:true,decisionEvidence:true});
       const analysis=new RecordedAnalysis(api,kind,()=>engine.context(),{env,fetcher:analysisFetcher});
-      const params=new URL(request.url,'https://app.invalid').searchParams;
       if(request.method==='POST'&&params.get('enrich')==='1'){
-        const body=JSON.parse((await readBody(request,4096)).toString());
-        send(200,await analysis.enhance(body?.evidenceHash));
+        const body=JSON.parse((await readBody(request,policy.mode==='durable'?62500:4096)).toString());
+        if(policy.mode==='durable'&&body?.ticket){
+          const job=await enqueueAnalysisRefresh(api,kind,body,env);
+          send(['queued','running'].includes(job.state)?202:200,{evidenceHash:body.evidenceHash,job});
+        }else if(policy.mode==='legacy')send(200,await analysis.enhance(body?.evidenceHash));
+        else send(200,{evidenceHash:body?.evidenceHash,job:{state:'recorded',reason:'unavailable'}});
       }else{
-        const state=await analysis.status({summary:params.get('view')==='job',settings:params.get('view')==='settings'});
-        send(200,kind==='weight'&&request.method==='POST'?{...state.review,canEnhance:state.canEnhance,blocked:state.blocked}:state);
+        const state=policy.mode==='legacy'?await analysis.status({summary,settings}):await analysisRefreshStatus(analysis,policy,{settings,env});
+        send(200,kind==='weight'&&request.method==='POST'&&!state.asyncRefresh?{...state.review,canEnhance:state.canEnhance,blocked:state.blocked}:state);
       }
       return;
     }

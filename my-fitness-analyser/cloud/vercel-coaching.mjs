@@ -39,7 +39,7 @@ function reasoningPrice(pricing) {
 
 // Called with the existing coaching messages/schema, or with a tiny synthetic request.
 export async function requestErgo({ key, billingVerified, fetcher = fetch, allowed, reserve, messages,
-  responseFormat, maxTokens = 16384, reasoning = 'medium' }) {
+  responseFormat, maxTokens = 16384, reasoning = 'medium', signal: deadline, requestTimeout = 48000 }) {
   const started = performance.now();
   const attempt = { gateway: 'Vercel AI Gateway', model: ergoModel, provider, inputTokens: null, outputTokens: null, creditCostUsd: null };
   const finish = (error, content) => ({ attempt: { ...attempt, ...(error ? { error } : {}), elapsedMs: Math.round(performance.now() - started) }, content });
@@ -47,7 +47,8 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
 
   const options = { redirect: 'error', cache: 'no-store' };
   const auth = { authorization: 'Bearer ' + key };
-  const preflight = AbortSignal.timeout(8000);
+  const phaseSignal = ms => deadline ? AbortSignal.any([deadline, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+  const preflight = phaseSignal(8000);
   const get = async (path, signal = preflight) => {
     const response = await fetcher(gateway + path, { ...options, headers: auth, signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -98,11 +99,13 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
     if (preflight.aborted || !await allowed() || preflight.aborted)
       return finish('Training sharing changed or the Vercel safety check expired.');
 
-    const signal = AbortSignal.timeout(48000);
+    const signal = phaseSignal(requestTimeout);
     requestSent = true;
     const response = await fetcher(gateway + '/chat/completions', { ...options, method: 'POST', signal,
       headers: { ...auth, 'content-type': 'application/json' }, body });
     attempt.httpStatus = response.status;
+    const retryAfter = response.headers.get('retry-after');
+    if (retryAfter) attempt.retryAfter = /^\d+$/.test(retryAfter) ? Number(retryAfter) : Math.ceil((Date.parse(retryAfter)-Date.now())/1000);
     if (!response.ok) return finish(`Vercel Ergo returned HTTP ${response.status}.`);
     const result = await response.json();
     const choice = result.choices?.[0];
@@ -114,7 +117,7 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
       return finish('Vercel Ergo did not return a complete response.');
     if (/^gen_[a-z0-9]+$/i.test(result.id ?? '')) {
       attempt.generationId = result.id;
-      const receiptSignal = AbortSignal.timeout(18000);
+      const receiptSignal = phaseSignal(18000);
       let receipt;
       for (const delay of [0, 2000, 4000, 5000, 4000]) {
         if (delay) await delayUntil(delay, undefined, { signal: receiptSignal }).catch(() => {});

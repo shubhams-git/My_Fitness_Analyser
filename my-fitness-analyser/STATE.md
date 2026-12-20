@@ -1,5 +1,17 @@
 # Current state
 
+## 20 December 2026 · Durable analysis refresh
+
+Training and Journal have a recorded-first background refresh with saved results
+independent of job state. Workouts can use the shared router for unresolved
+notation and reads locally parsed sets when there is no matching review. Mocked
+Chromium and WebKit flows exercised reload, failure fallback and a successful
+refresh. The database tests cover the observed Ergo/GLM failure, preserving the
+last result, recovery after lease expiry, evidence changes and consent revocation.
+See the [release gates](features/F05-training-intelligence.md#durable-analysis-refresh-20-december-2026).
+
+Next action is the Training production pilot with qualified routes.
+
 ## 20 December 2026 · Durable Garmin activity discovery
 
 Garmin recent checks, FIT imports, history, and recovery now run independently.

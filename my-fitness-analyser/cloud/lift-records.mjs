@@ -64,6 +64,20 @@ export function signLift(key,owner,id,hash,input){
 export const liftKey=env=>env.GARMIN_CREDENTIAL_ENCRYPTION_KEY||env.OPENROUTER_API_KEY;
 export const rpc=(api,name,body={})=>api.json('/rest/v1/rpc/'+name,{method:'POST',body});
 
+export function unresolvedLiftRows(value,input){
+  return value.exercises.flatMap(exercise=>exercise.sets).flatMap((set,index)=>{
+    const row=input[index];
+    if(!set.checked||!row?.load)return [];
+    const peers=input.filter(peer=>peer.movement===row.movement);
+    const evidence=peers.some(peer=>/\b(dbs?|dumbbells?|each hand)\b/.test(peer.load))&&
+      !peers.some(peer=>/\b(total|both|barbell|machine)\b/.test(peer.load));
+    const unresolved=set.kind==='unknown'&&/\b(db[s]?|dumbbells?|each|hand)\b/.test(row.load)&&
+      !/[+\-/]/.test(row.load)&&nums(row.load).length===2&&/(?:^|\s)[x×]\s*2$|^2\s*[x×]/.test(row.load);
+    const ambiguous=set.kind==='external'&&/^\d+(?:\.\d+)?(?: kg)?$/.test(row.load)&&evidence;
+    return unresolved||ambiguous?[{index:index+1,load:row.load,equipment:row.equipment,peerPerHand:evidence,previousKind:row.previousKind}]:[];
+  });
+}
+
 export async function queueLifts(api,state,env=process.env){
   if(!state.plan)return {pending:0};
   const rows=buildLifts(state);

@@ -43,7 +43,9 @@ test('free text retains units, check state and privacy, only supported extractio
  assert.equal(result.exercises[0].sets[3].kg,12.5);
  assert.equal(result.exercises[0].sets[5].checked,false);
  const ctx=joinRecords(changed,{anchor},{analysis:{a:row}});
- assert.deepEqual(projectHybrid(ctx,{sessions:[],anchor}).history,[]);
+ const [current]=projectHybrid(ctx,{sessions:[],anchor}).history;
+ assert.equal(current.status,'parsed');
+ assert.equal(current.exercises[0].sets[0].kind,'bodyweight');
 });
 test('workout records isolate owners, deduplicate, retry, handle edits and enforce consent on claim and result',async()=>{
  const db=new PGlite();

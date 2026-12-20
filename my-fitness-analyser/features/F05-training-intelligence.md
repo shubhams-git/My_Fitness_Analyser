@@ -119,3 +119,42 @@ allowlisted set rows.
 
 Apply `20261218120000_analysis_refresh_leases.sql` before promoting this release.
 It adds Journal cache reads and makes refresh leases releasable.
+
+## Durable analysis refresh, 20 December 2026
+
+The Training incident combined an Ergo response rejected during validation with an
+ineligible GLM endpoint. Training and Journal now support a 90-second job that
+continues after reload or close. The client submits its current authenticated
+analysis ticket and reads the job state. The Vercel worker confirms the signed
+evidence, consent and source revisions, and records each outbound attempt before
+dispatch. A recovered lease will skip a previously reserved route. The current
+recorded insight and the last validated AI result have separate storage from the
+job. Previous AI analysis is dated and collapsed when its evidence has changed.
+
+Training supplies up to five recent runs and a bounded set of decisive facts.
+The validator checks the decision independently of optional notes and findings.
+Journal keeps the open-ended, evidence-linked finding. Workouts analyses only
+ambiguous checked sets with an allowlisted notation and uses local parsing
+for the current log, including while an older result is being replaced.
+
+Apply `20261220180000_durable_analysis_refresh.sql` and
+`20261220180100_lift_analysis_routing.sql` in order, then deploy the matching
+application. Both migrations begin with the existing routes still active.
+`analysis_refresh_policy` controls each surface. Set `mode='durable'` and give
+it an explicit list of qualified route IDs. `mode='recorded'` stops new requests
+and clears pending work while keeping saved results. Enable Training first,
+then Journal and Workouts after the Training phone check. The previous Gemini
+endpoint acknowledges retired traffic. The new worker needs no member token.
+It uses `ANALYSIS_JOB_SIGNING_KEY` or the existing server-side Garmin credential
+encryption secret. Reissue tickets by reloading after changing the secret.
+
+`node --env-file=<verified-configuration> scripts/qualify-analysis-route.mjs training ergo --send`
+exercises the current payload and validators with ten synthetic cases. Use
+`weight` for Journal. A 90% validation rate is the minimum for promotion.
+Review the sample conclusions and the route’s data-handling policy before
+allowing member data. The command does not admit a route into production.
+OpenRouter requests require a zero-priced, data-collection-denied route.
+Ergo uses the verified free-credit configuration and conservative reservations.
+Receipt checks can repeat while the worker holds the lease. They do not resend
+the inference. Stored attempt traces contain status, timing, usage and stable
+outcome codes. Prompts and rejected drafts stay out of the traces.
