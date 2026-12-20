@@ -38,6 +38,7 @@
     { "source": "/strength-entry.js", "destination": "/prototypes/strength-entry.js" },
     { "source": "/journal-chart.js", "destination": "/prototypes/journal-chart.js" },
     { "source": "/journal-entry.js", "destination": "/prototypes/journal-entry.js" },
+    { "source": "/weigh-in-change.js", "destination": "/prototypes/weigh-in-change.js" },
     { "source": "/journal-view.js", "destination": "/prototypes/journal-view.js" },
     { "source": "/journal-capture.css", "destination": "/prototypes/journal-capture.css" },
     { "source": "/api/mass/preview", "destination": "/api/private?route=mass-preview" },

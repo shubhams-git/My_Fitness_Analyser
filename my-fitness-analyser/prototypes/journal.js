@@ -30,7 +30,9 @@ function renderReview(message=''){if(signal.aborted)return;const count=kind=>pre
 function render(){
  document.body.dataset.hasJournal=String(data.entries.length>0);
  if(signal.aborted)return;
+ const receipt=$('#weight-receipt');
  root.innerHTML=journalView({data,windowChoice,graph,entry:entryMarkup(data),kg,signed,day,escape,arrow,shown});
+ if(receipt)$('#weight-receipt').replaceWith(receipt);
  const insight=$('#weight-insight');
  if(insight){
   if(insightNode)insight.replaceWith(insightNode);
@@ -80,10 +82,15 @@ function bind(){
  $('#more-readings')?.addEventListener('click',()=>{shown+=20;render();$('#more-readings')?.focus({preventScroll:true});});
  for(const button of $$('[data-edit-weight],[data-restore-weight]'))button.addEventListener('click',()=>{
   if(writingWeight)return;const restore=Boolean(button.dataset.restoreWeight),entry=(restore?data.removed:data.entries).find(r=>r.entryKey===(button.dataset.editWeight||button.dataset.restoreWeight)&&r.source==='manual');
-  if(!entry)return;editWeight(entry,data);render();$('#quick-log').scrollIntoView({block:'center',behavior:reduced.matches?'instant':'smooth'});$('#weight-kg').focus({preventScroll:true});
+  if(!entry)return;$('#weight-receipt').textContent='';editWeight(entry,data);render();$('#quick-log').scrollIntoView({block:'center',behavior:reduced.matches?'instant':'smooth'});$('#weight-kg').focus({preventScroll:true});
  });
  mountStrength({data,signal,request:api,onBusy:setBusy,refreshData:()=>api('/api/journal?window='+windowChoice),async onSaved(message){try{await load(windowChoice);notice(message);}catch{offerJournalRefresh(message);}}});
- mountWeightEntry({data,signal,request:api,onBusy:setBusy,onReset(){render();$('#weight-kg')?.focus({preventScroll:true});},refreshData:()=>api('/api/journal?window='+windowChoice),async onSaved(message){await load(windowChoice);notice(message);}});
+ mountWeightEntry({data,signal,request:api,onBusy:setBusy,onReset(){render();$('#weight-kg')?.focus({preventScroll:true});},refreshData:()=>api('/api/journal?window='+windowChoice),async onSaved(message){
+  await load(windowChoice);
+  if(signal.aborted)return;
+  if(message)notice(message);
+  else $('#weight-receipt')?.focus();
+ }});
  const svg=$('.jr-chart-frame svg');
  let frame=0,pointerX;
  const inspectPointer=(clientX,announce)=>{

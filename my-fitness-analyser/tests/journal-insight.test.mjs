@@ -25,7 +25,8 @@ test('Journal sends the relative record and accepts a model finding beyond prewr
     lesson: {title:'A second reference for apparent extremes',body:'An earlier observation provides a useful reference when reading the newest dot.',source:null} };
   assert.equal(validateJournalDraft(selection, task).lessonTitle, selection.lesson.title);
   for (const interpretation of ['You lost fat at {journal.recentRate} after {journal.earlierRate}.',
-    'The reading changed 5 kg. {journal.recentRate}; {journal.earlierRate}.']) {
+    'The reading changed 5 kg. {journal.recentRate}; {journal.earlierRate}.',
+    'The reading sits {reading.28.scale} below the smoothed trend.']) {
     assert.throws(() => validateJournalDraft({ ...selection, interpretation }, task));
   }
   const qualitative=validateJournalDraft({...selection,interpretation:'The recent readings stayed below the start of your record.'},task);

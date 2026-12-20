@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { createHash } from 'node:crypto';
 import { CloudJournal,journalProjection,localDay,validateWeighIn } from '../cloud/journal.mjs';
 import { CloudLibrary,emptyLibrary } from '../cloud/supabase.mjs';
+import { previousWeighIn,weighInChange } from '../prototypes/weigh-in-change.js';
 const owner='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333',op='44444444-4444-4444-8444-444444444444';
 const input={id,operationId:op,head:0,revision:0,dateKey:'2026-08-12',kg:80.25,note:'',deleted:false,confirmSameDay:false};
 test('journal dates follow the member timezone and manual input never coerces blanks or impossible dates',()=>{
@@ -17,6 +18,19 @@ test('journal projection preserves source identities, separate readings and miss
  const snap={revision:3,timezone:'Australia/Sydney',imports:[],sessions:[],weights:[row('mass','one','2026-08-12',80),row('manual',id,'2026-08-12',82),row('manual','removed','2026-08-13',85,true),row('mass','old','2026-06-01',90)]};
  const view=journalProjection(snap,{window:'all',now:new Date('2026-08-14T00:00Z')});
  assert.equal(view.entries.length,2);assert.equal(view.points.length,1);assert.equal(view.points[0].kg,81);assert.equal(view.points[0].mean7,null);assert.equal(view.removed.length,1);assert.equal(new Set(view.entries.map(r=>r.id)).size,2);
+});
+test('save feedback compares actual readings in date order, including confirmed same-day entries',()=>{
+ const dates=[
+  {dateKey:'2026-08-15',kg:83,source:'manual',entryKey:'later'},
+  {dateKey:'2026-08-12',kg:80.25,source:'manual',entryKey:id},
+  {dateKey:'2026-08-12',kg:82.45,source:'mass',entryKey:id},
+  {dateKey:'2026-08-11',kg:82.2,source:'mass',entryKey:'earlier'}
+ ];
+ const previous=previousWeighIn(dates,input);
+ assert.equal(weighInChange(82.44,previous),'Down 0.01 kg since 12 Aug.');
+ assert.equal(weighInChange(82.75,previous),'Up 0.3 kg since 12 Aug.');
+ assert.equal(weighInChange(82.45,previous),'Same as your 12 Aug weigh-in.');
+ assert.equal(weighInChange(82,previousWeighIn(dates,{dateKey:'2026-08-10',id})),'');
 });
 test('PostgreSQL journal enforces membership, isolation, immutable revisions, same-day acknowledgement and repeat-safe publication',async()=>{
  const db=new PGlite();try{

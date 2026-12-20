@@ -19,7 +19,7 @@ const migrations = ['20261107_training_intelligence.sql', '20261108_weight_intel
   '20261127140000_openrouter_coaching_brief.sql', '20261127150000_openrouter_coaching_retry.sql',
   '20261203090000_training_ergo_credits.sql', '20261216080000_workout_records.sql',
   '20261216091000_hybrid_consent.sql', '20261218120000_analysis_refresh_leases.sql',
-  '20261218150000_unified_ai_sharing.sql', '20261218190000_journal_analysis_size.sql'];
+  '20261218150000_unified_ai_sharing.sql', '20261218190000_journal_analysis_size.sql', '20261221090000_journal_refresh_context.sql'];
 
 test('Update Analysis rotates directly through configured keys on every explicit refresh', async () => {
   const keys = Array.from({ length: 10 }, (_, i) => 'fixture-key-' + (i + 1));
@@ -28,7 +28,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
   const config = { owner, origin: 'https://fitness.example.test' };
   const library = syntheticCoachingFixture({ anchor: localDay(), recoveryEvery: 4 });
   const today = Date.parse(localDay()+'T12:00:00Z');
-  let requests = 0, scenario = '', weights = [], beforeWeightResponse;
+  let requests = 0, scenario = '', weights = [], beforeWeightResponse, recentWeightFindings;
   const rpcFields = {
     set_ai_preference: ['allow_analysis', 'disclosure'],
     next_openrouter_coaching_slot: ['target_key', 'consent_version', 'lease_id'],
@@ -103,7 +103,7 @@ test('Update Analysis rotates directly through configured keys on every explicit
       assert.doesNotMatch(options.body, /garminRecovery|coordinates|2026-\d\d-\d\d/);
       const journal = payload.response_format.json_schema.name === 'journal_insight';
       const draft = journal ? (scenario === 'weight-invalid' ? {} : {
-        headline: 'The recent readings move together', interpretation: 'The newest readings sit below those at the start of the record.',
+        angle: 'persistence', headline: 'The recent readings move together', interpretation: 'The newest readings sit below those at the start of the record.',
         evidenceFactIds: ['recent.weeklyRate'], lesson: null
       }) : scenario === 'vercel-invalid' ? {} : decision;
       return Response.json({ id: 'gen_mock123', model: ergoModel, choices: [{ finish_reason: 'stop',
@@ -122,9 +122,11 @@ test('Update Analysis rotates directly through configured keys on every explicit
       await beforeWeightResponse?.();
       const journalInput=JSON.parse(request.messages[1].content);
       const readingId=journalInput.draft?.evidenceFactIds[0]??(journalInput.observations.at(-1)[0]+'.scale');
-      const selection={headline:'Your recent readings have a recognisable pace',
+      recentWeightFindings=journalInput.recentFindings;
+      const selection={angle:scenario==='weight-new-evidence'?'reference':'pace',
+        headline:scenario==='weight-new-evidence'?'A new reference after the new reading':'Your recent readings have a recognisable pace',
         interpretation:'Your latest recorded measurement was {'+readingId+'}. It follows a series of lower readings.',
-        evidenceFactIds:[readingId],
+        evidenceFactIds:[readingId,'recent.weeklyRate'],
         lesson:{title:'Direction across comparable readings',body:'A sequence in the same direction is easier to interpret than an isolated change.',source:null}};
       const content=JSON.stringify(scenario==='weight-invalid'?{...selection,interpretation:'Your fat fell by 9 kg.'}:selection);
       return Response.json({model:glmRoute.model,provider:glmRoute.providerName,usage:{cost:0},
@@ -347,9 +349,17 @@ test('Update Analysis rotates directly through configured keys on every explicit
     scenario='weight-limited';
     assert.equal((await refreshWeight()).model,ergoModel);
     assert.equal((await route('weight-ai')).review.model,ergoModel);
+    scenario='weight-new-evidence';
+    weights[0].data.kg=75.9;
+    const changedWeightHash=(await route('weight-ai')).review.report.evidenceHash;
+    assert.equal((await route('weight-ai',{method:'POST',enrich:true,body:{evidenceHash:changedWeightHash}})).model,glmRoute.model);
+    assert.deepEqual(recentWeightFindings.map(finding=>finding.headline),[
+      'The recent readings move together','Your recent readings have a recognisable pace'
+    ]);
+    assert.match((await route('weight-ai',{method:'POST',enrich:true,body:{evidenceHash:changedWeightHash}})).attempt.error,/could not complete/);
     scenario='';
     beforeWeightResponse=()=>setSharing(false);
-    assert.match((await refreshWeight()).attempt.error,/sharing change/);
+    assert.match((await route('weight-ai',{method:'POST',enrich:true,body:{evidenceHash:changedWeightHash}})).attempt.error,/sharing change/);
     assert.equal((await route('weight-ai')).review.model,null);
     assert.equal((await route('weight-ai')).canEnhance,false);
     assert.equal((await route('ai-review')).canEnhance,false);

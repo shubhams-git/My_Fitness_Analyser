@@ -1,12 +1,12 @@
 import { analysisJobRequest, trainingJobEvidence } from '../cloud/analysis-refresh.mjs';
 import { analysisRoutes, attemptAnalysisRoute, configuredAnalysisRoutes } from '../cloud/analysis-routing.mjs';
-import { journalInsight } from '../analysis/journal-insight.mjs';
+import { journalInsight, recentJournalFindings } from '../analysis/journal-insight.mjs';
 import { weightEvidence } from '../analysis/weight-evidence.mjs';
 import { coachingEvidence } from '../analysis/coaching-evidence.mjs';
 import { syntheticCoachingFixture } from './synthetic-coaching.mjs';
 import { liftAnalysisRequest } from '../api/lift-worker.mjs';
 
-const [kind,route,send]=process.argv.slice(2);
+const [kind,route,send,repeat]=process.argv.slice(2);
 if (!['training','weight','lift'].includes(kind)||!Object.hasOwn(analysisRoutes,route)||send!=='--send'){
   throw new Error('Choose training, weight or lift, a route ID, and --send. Only generated records are used.');
 }
@@ -24,12 +24,13 @@ const trainingCases=[scenario('single-run',1,4),scenario('two-runs',2,2),scenari
   return {name:test.name,evidence:trainingJobEvidence(pack.content,pack.mapping)};
 });
 const weightCases=['steady','rise','fall','reversal','unusual-high','unusual-low','gaps','countertrend','sparse','variable'].map((name,index)=>{
-  const points=Array.from({length:name==='sparse'?7:28},(_,i)=>{
-    const daysAgo=(name==='gaps'||name==='sparse'?3:1)*(name==='sparse'?6-i:27-i);
-    const trend=[0,0.06,-0.06,i>14?-0.09:0.09,0,0,0.02,-0.05,0,0][index];
+  const length={sparse:7,reversal:56}[name]??28;
+  const points=Array.from({length},(_,i)=>{
+    const daysAgo=(name==='gaps'||name==='sparse'?3:1)*(length-1-i);
+    const trend=name==='reversal'?(i<28?i*0.09:27*0.09-(i-27)*0.09):i*[0,0.06,-0.06,0,0,0,0.02,-0.05,0,0][index];
     const delta=[4,5].includes(index)&&i===27?(index===4?1.2:-1.2):name==='countertrend'&&i>24?0.75:0;
     return {date:new Date(Date.parse(anchor)-daysAgo*86400000).toISOString().slice(0,10),
-      kg:72+i*trend+delta+Math.sin(i)*(name==='variable'?0.55:0.14),readings:1};
+      kg:72+trend+delta+Math.sin(i)*(name==='variable'?0.55:0.14),readings:1};
   });
   const {facts,observations}=journalInsight(weightEvidence({points,anchor}));
   return {name,evidence:{facts,observations}};
@@ -53,9 +54,13 @@ const reserve=async (_id,available,maximum)=>{
   return true;
 };
 const cases={training:trainingCases,weight:weightCases,lift:liftCases}[kind];
+const repeatCase=kind==='weight'&&repeat==='--repeat'?weightCases.find(test=>test.name==='reversal'):null;
+if(repeatCase)cases.push(...[2,3,4].map(index=>({...repeatCase,name:'reversal-refresh-'+index})));
+let recentFindings=[];
 for (const {name,evidence,value,input,expected} of cases){
   hold=0;
-  const job=kind==='lift'?liftAnalysisRequest(value,input):analysisJobRequest(kind,evidence);
+  const revisiting=name.startsWith('reversal-refresh-');
+  const job=kind==='lift'?liftAnalysisRequest(value,input):analysisJobRequest(kind,revisiting?{...evidence,recentFindings}:evidence);
   const result=await attemptAnalysisRoute(route,{...job,reserve,signal:AbortSignal.timeout(57000)});
   if(hold&&Number.isFinite(result.trace.creditCostUsd))reserved+=result.trace.creditCostUsd-hold;
   attempted++;
@@ -63,7 +68,9 @@ for (const {name,evidence,value,input,expected} of cases){
   const useful=kind!=='lift'||set?.kind==='per-hand'&&set.kg===expected&&set.reps===8;
   if(result.trace.code==='valid'&&useful)valid++;
   const example=result.value&&kind==='training'?{headline:result.value.headline,action:result.value.nextAction,signal:result.value.signalFactId}:
-    kind==='lift'?set:result.value?{headline:result.value.headline,facts:result.value.evidenceFactIds}:undefined;
+    kind==='lift'?set:result.value;
+  if(result.value&&repeatCase&&(name===repeatCase.name||revisiting))
+    recentFindings=recentJournalFindings({selection:result.value,recentFindings});
   console.log(JSON.stringify({case:name,code:result.trace.code==='valid'&&!useful?'unresolved':result.trace.code,field:result.trace.field,elapsedMs:result.trace.elapsedMs,
     httpStatus:result.trace.httpStatus,finishReason:result.trace.finishReason,
     ...(result.trace.creditCostUsd!=null?{credits:result.trace.creditCostUsd}:{}),example}));

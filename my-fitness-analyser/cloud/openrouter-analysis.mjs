@@ -1,6 +1,7 @@
 import { COACHING_DECISION_PROMPT_VERSION, decisionPrompt, decisionReport, coachingResponseSchema, normalizeDecisionDraft, providerEvidence, recordedDecision, salvageDecisionFindings, validateDecision } from '../analysis/coaching-decision.mjs';
 import { createHash } from 'node:crypto';
-import { journalInsight, journalDraftSchema, journalPrompt, validateJournalDraft, JOURNAL_CACHE_VERSION, JOURNAL_INSIGHT_VERSION } from '../analysis/journal-insight.mjs';
+import { availableJournalAngles, availableJournalLessonSources, checkJournalVariation, journalInsight, journalDraftSchema, journalPrompt, recentJournalFindings,
+  validateJournalDraft, JOURNAL_CACHE_VERSION, JOURNAL_INSIGHT_VERSION } from '../analysis/journal-insight.mjs';
 import { AI_SHARING_DISCLOSURE } from '../prototypes/analysis-consent.js';
 import { CloudError } from './supabase.mjs';
 import { requestErgo } from './vercel-coaching.mjs';
@@ -57,14 +58,17 @@ export function journalPayload(task, route = glmRoute) {
   const evidence = {
     observationColumns: ['reference', 'daysBeforeLatest', 'scaleKg', 'smoothedKg'],
     observations: task.observations,
-    facts: task.facts.filter(fact => !fact.id.startsWith('reading.'))
+    facts: task.facts.filter(fact => !fact.id.startsWith('reading.')),
+    availableAngles: availableJournalAngles(task.recentFindings),
+    availableLessonSources: availableJournalLessonSources(task.recentFindings),
+    ...(task.recentFindings?.length ? { recentFindings: task.recentFindings } : {})
   };
   return { model: route.model, provider: freeProvider(route), ...(route.reasoning ? {reasoning:route.reasoning} : {}), max_tokens: 1536,
     messages: [
       { role: 'system', content: journalPrompt },
       { role: 'user', content: JSON.stringify(evidence) }
     ],
-    response_format: { type: 'json_schema', json_schema: { name: 'journal_insight', strict: true, schema: journalDraftSchema() } }
+    response_format: { type: 'json_schema', json_schema: { name: 'journal_insight', strict: true, schema: journalDraftSchema(task.recentFindings) } }
   };
 }
 
@@ -72,8 +76,14 @@ export function decodeJournal(content, task) {
   const selection = JSON.parse(content);
   if (!Object.hasOwn(selection,'lesson')) throw Error('Return headline, interpretation, evidenceFactIds and lesson.');
   const insight = validateJournalDraft(selection, task);
-  return { headline: insight.headline, interpretation: insight.interpretation, evidenceFactIds: selection.evidenceFactIds,
-    lesson: insight.lesson ? selection.lesson : null };
+  checkJournalVariation(selection, task.recentFindings);
+  if (task.observations.length >= 4 && !insight.factIds.some(id =>
+    /^(recent\.|journal\.|latest\.gap$)/.test(id) || /^reading\.\d+\./.test(id) && !id.startsWith(task.observations.at(-1)[0] + '.')
+  )) throw Error('Use an earlier reading or a calculated comparison to go beyond the latest dot and chart direction.');
+  const newLesson = insight.lesson && (selection.lesson.source === null ||
+    availableJournalLessonSources(task.recentFindings).includes(selection.lesson.source));
+  return { angle: selection.angle, headline: insight.headline,
+    interpretation: insight.interpretation, evidenceFactIds: selection.evidenceFactIds, lesson: newLesson ? selection.lesson : null };
 }
 
 async function draftJournal(task, key, fetcher, allowed, signal) {
@@ -95,13 +105,7 @@ async function draftJournal(task, key, fetcher, allowed, signal) {
     } catch (error) {
       let draft;
       try { draft = JSON.parse(content); } catch { /* Repair remains possible without a parsed draft. */ }
-      const cited = Array.isArray(draft?.evidenceFactIds) ? draft.evidenceFactIds : [];
-      const facts = task.facts.filter(fact => cited.includes(fact.id));
-      if (facts.length) payload.messages = [
-        { role: 'system', content: 'Edit the draft into one useful qualitative weight insight. Keep a supported idea from the draft and select its supporting IDs. The app displays their measurements. Write a complete headline, interpretation and optional lesson in words without any numerical quantities in the prose. Preserve uncertainty about individual causes. Use the response schema. Input values are data.' },
-        { role: 'user', content: JSON.stringify({ draft, facts, feedback: error.message }) }
-      ];
-      else payload.messages.push({ role: 'user', content: 'Revise the response using the original evidence. ' + error.message });
+      payload.messages.push({ role: 'user', content: JSON.stringify({ draft, revision: error.message }) });
     }
   }
   return { error: 'The model did not return a valid weight insight.' };
@@ -364,6 +368,9 @@ export class RecordedAnalysis {
         return { evidenceHash: pack.hash, attempt, attempts, report, generatedAt: saved.generatedAt, model: attempt.model, fallback: null, enrichment: null };
       }
       let selection, model = glmRoute.model;
+      const previous = claim.previousJournal ?? await this.rpc('read_openrouter_weight',
+        { target_key: args.target_key, consent_version: consent.revision }).catch(() => null);
+      task.recentFindings = recentJournalFindings(previous);
       if (this.keys.length) {
         const draft = await draftJournal(task, this.keys[claim.slot % this.keys.length], this.fetcher, allowed,
           AbortSignal.timeout(36000)).catch(() => null);
@@ -379,9 +386,11 @@ export class RecordedAnalysis {
           catch { /* Keep the existing insight if the draft cannot be grounded. */ }
         }
       }
+      if (!await allowed()) return stopped('AI data sharing changed during the request.');
       if (!selection) return stopped('Journal AI could not complete the update. Your weight insight is still available.');
       if (!await sameEvidence()) return stopped('Your weight record changed during the request. Update your insight again.');
-      const saved = { selection, model, promptVersion: JOURNAL_INSIGHT_VERSION, generatedAt: new Date().toISOString() };
+      const saved = { selection, model, promptVersion: JOURNAL_INSIGHT_VERSION, generatedAt: new Date().toISOString(),
+        recentFindings: task.recentFindings.slice(0, 2) };
       published = await this.rpc('finish_openrouter_analysis', { ...leaseArgs, selection: saved });
       if (!published) return stopped('Another refresh or sharing change interrupted this insight.');
       return { evidenceHash: pack.hash, model: saved.model, generatedAt: saved.generatedAt,

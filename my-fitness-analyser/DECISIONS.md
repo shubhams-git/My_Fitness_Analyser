@@ -1,5 +1,15 @@
 # Decision register
 
+## 21 December 2026 · Journal weigh-in feedback and insight variety
+
+Confirm the signed change against the preceding actual scale reading beside the
+save action. The Journal summary also shows the comparison for the latest
+reading. Give both model refresh paths the same evidence and prompt. Include
+recent findings from the member's active sharing choice so the model can look
+for a different comparison. The model can teach a measurement concept when it
+explains the chosen finding. Keep its proof visible and cite the relevant source.
+See [F12](features/F12-continuous-weight-intelligence.md#weigh-in-feedback-and-insight-variety--21-december-2026).
+
 ## 20 December 2026 · Durable, recorded-first analysis
 
 Training and Journal keep their current recorded insight and submit optional AI

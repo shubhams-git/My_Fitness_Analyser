@@ -43,10 +43,15 @@ test('workout provider input contains only unresolved checked notation and coded
 test('a Journal finding survives an invalid lesson and rejects personal body-composition claims',()=>{
   const id='latest.vsTrend',facts=[{id,value:0.4,unit:'kg'}];
   const job=analysisJobRequest('weight',{facts,observations:[['reading.1',0,72.2,71.8]]});
-  const finding={headline:'An uptick above the trend',interpretation:'The latest reading sits above the smoothed line.',
+  const finding={angle:'smoothing',headline:'An uptick above the trend',interpretation:'The latest reading sits above the smoothed line.',
     evidenceFactIds:[id],lesson:{title:'Bad',body:'This is your muscle gain.',source:null}};
   assert.equal(job.ergoMaxTokens,6144);
   assert.equal(job.decode(JSON.stringify(finding)).lesson,null);
+  const next=analysisJobRequest('weight',{facts,observations:[],recentFindings:[{...finding,lessonSource:'smoothing'}]});
+  assert.throws(()=>next.decode(JSON.stringify({...finding,headline:'A higher dot above the line'})),{code:'evidence',field:'repeat'});
+  const revised={...finding,angle:'variation',headline:'The latest reading and the curve diverged',
+    lesson:{title:'A weighted average',body:'The trend gives past readings less influence than recent readings.',source:'smoothing'}};
+  assert.equal(next.decode(JSON.stringify(revised)).lesson,null);
   assert.throws(()=>job.decode(JSON.stringify({...finding,interpretation:'This is your muscle gain.'})),{code:'evidence',field:'claim'});
 });
 

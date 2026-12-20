@@ -1,5 +1,20 @@
 # Current state
 
+## 21 December 2026 · Journal insight and weigh-in feedback
+
+Journal shows the difference from the preceding scale reading after a confirmed
+save and in the latest-reading summary. Chrome exercised increases, decreases,
+equal values and backdated entries on the synthetic PostgreSQL fixture. The
+receipt fit the 402 CSS-pixel layout without horizontal overflow.
+
+Journal uses the same comparison prompt for its existing hosted route and the
+durable worker. The model gets exact comparisons and can teach an applicable
+concept. It chooses a different angle from the recent analyses. Migration
+`20261221090000_journal_refresh_context.sql` is applied in production. See the
+[Journal feature record](features/F12-continuous-weight-intelligence.md#weigh-in-feedback-and-insight-variety--21-december-2026).
+
+Next action is to check successive signed-in refreshes on the hosted Journal.
+
 ## 20 December 2026 · Durable analysis refresh
 
 Training and Journal have a recorded-first background refresh with saved results

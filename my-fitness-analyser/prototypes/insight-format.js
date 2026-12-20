@@ -5,7 +5,7 @@ export function assertFactDirections(text,facts){
  const map=new Map(facts.map(f=>[f.id,f]));
  for(const m of text.matchAll(token)){const f=map.get(m[1]),word=directionWord(text.slice(Math.max(0,m.index-45),m.index));if(!word||!f)continue;
   if(/\.(paceChange|splitChange)$/.test(f.id)){if(f.value>0&&['faster','quicker'].includes(word)||f.value<0&&word==='slower')throw new Error('Reversed pace direction');}
-  if(['period.trendChange','recent.weeklyRate','latest.change','latest.vsTrend','journal.recentRate','journal.earlierRate','week.distanceChange','week.distanceChangePercent'].includes(f.id)){
+  if(['period.trendChange','recent.weeklyRate','latest.change','latest.vsTrend','journal.recentRate','journal.earlierRate','journal.latestTrendMove','week.distanceChange','week.distanceChangePercent'].includes(f.id)){
    if(f.value>0&&down.has(word)||f.value<0&&['up','rose','risen','rising','increased'].includes(word))throw new Error('Reversed change direction');
   }
  }

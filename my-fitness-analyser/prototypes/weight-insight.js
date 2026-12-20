@@ -15,12 +15,12 @@ export function mountWeightInsight({node,data,request,signal}){
  const pending=pendingOwners.has(owner)||analysisPending(state.job),review=state.review,insight=review?.insight;
  const factIds=insight?.factIds??review?.report.factIds??[];
  const evidenceMarkup=ids=>`<div class="wi-evidence">${ids.map(id=>`<div><strong>${esc(factText(id,review))}</strong><span>${esc(review.evidence.facts.find(f=>f.id===id)?.label)}</span></div>`).join('')}</div>`;
- const showProof=Boolean(insight?.textFactIds&&!insight.textFactIds.length);
+ const supportingFacts=insight?.textFactIds?factIds.filter(id=>!insight.textFactIds.includes(id)).slice(0,2):[];
  node.innerHTML=`<div class="wi-heading"><h2>Your weight insight</h2><span>${review?.model?'AI insight':'Weight record'}</span></div>
  ${review?`<h3>${prose(insight?.headline??review.report.headline,review)}</h3>
  <p class="wi-explanation">${prose(insight?.interpretation??review.report.explanation,review)}</p>
- ${showProof?evidenceMarkup(factIds.slice(0,2)):''}
- ${insight?.lesson?`<div class="wi-note"><h4>Worth knowing · ${prose(insight.lessonTitle,review)}</h4><p>${prose(insight.lesson,review)}</p></div>`:
+ ${supportingFacts.length?evidenceMarkup(supportingFacts):''}
+ ${insight?.lesson?`<div class="wi-note"><h4>${prose(insight.lessonTitle,review)}</h4><p>${prose(insight.lesson,review)}</p></div>`:
  insight?'':`<p class="wi-next">${prose(review.report.advice,review)}</p>`}
  <details class="wi-method"><summary>See the numbers${insight?.source?' and source':''}</summary>${evidenceMarkup(factIds)}
  ${insight?.source?`<p><a href="${esc(insight.source.url)}" rel="noreferrer">${esc(insight.source.title)}</a></p>`:''}

@@ -1,3 +1,5 @@
+import { previousWeighIn, weighInChange } from './weigh-in-change.js';
+
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let draft,owner;
 const key=()=>`mfa-private:${owner}:weight-draft`;
@@ -19,7 +21,8 @@ export function mountWeightEntry({data,signal,request,onSaved,onBusy,onReset,ref
   function conflicts(){const others=data.dayReadings.filter(r=>r.dateKey===date.value&&!(r.source==='manual'&&r.entryKey===draft.id));warning.hidden=!others.length;
     if(others.length){warning.innerHTML=`<p>${others.length===1?'Another reading is':'Other readings are'} already recorded on this date: <strong>${others.map(r=>esc(r.kg)+' kg ('+(r.source==='mass'?'MASS':'manual')+')').join(', ')}</strong>.</p><label><input type="checkbox" id="confirm-same-day" ${draft.confirmSameDay?'checked':''}>Keep this as a separate reading</label><p>Both remain in the record. The chart uses their daily average.</p>`;warning.querySelector('input').addEventListener('change',e=>{draft.confirmSameDay=e.target.checked;draft.operationId=crypto.randomUUID();persist();});}
   }
-  function changed(){draft.kg=kg.value;draft.dateKey=date.value;draft.note=note.value;draft.operationId=crypto.randomUUID();draft.deleted=false;error.textContent='';persist();}
+ const receipt=document.querySelector('#weight-receipt');
+ function changed(){draft.kg=kg.value;draft.dateKey=date.value;draft.note=note.value;draft.operationId=crypto.randomUUID();draft.deleted=false;error.textContent='';receipt.textContent='';persist();}
   kg.addEventListener('input',changed);note.addEventListener('input',changed);date.addEventListener('input',()=>{draft.confirmSameDay=false;changed();conflicts();});
   form.querySelector('#use-last-weight')?.addEventListener('click',()=>{kg.value=String(Number(data.latestReading.kg.toFixed(2)));changed();kg.focus();kg.select();});
   form.querySelector('#cancel-weight-edit')?.addEventListener('click',()=>{clearWeightDraft();onReset();});
@@ -36,11 +39,24 @@ export function mountWeightEntry({data,signal,request,onSaved,onBusy,onReset,ref
     if(draft.deleted!==deleted){draft.operationId=crypto.randomUUID();draft.deleted=deleted;}persist();
     const body={...draft,kg:weight};busy=true;onBusy(true);for(const el of form.elements)el.disabled=true;button.textContent=deleted?'Removing…':'Saving…';error.textContent='';
     let accepted=false;
-    try{await request('/api/private?route=weigh-in',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});accepted=true;saved=true;if(draft?.operationId===body.operationId)clearWeightDraft();if(signal?.aborted)return;await onSaved(deleted?'Reading removed. You can restore it below.':body.restoring?'Reading restored to your account.':body.revision?'Reading updated in your account.':'Reading saved to your account.');}
+    try{
+      await request('/api/private?route=weigh-in',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      accepted=true;saved=true;
+      if(draft?.operationId===body.operationId)clearWeightDraft();
+      if(signal?.aborted)return;
+      if(!deleted&&!body.revision){
+        const previous=previousWeighIn(data.dayReadings,body);
+        const change=weighInChange(body.kg,previous);
+        receipt.textContent='Reading saved. '+(change||'No earlier weigh-in to compare.');
+        await onSaved(null);
+      }else{
+        await onSaved(deleted?'Reading removed. You can restore it below.':body.restoring?'Reading restored to your account.':'Reading updated in your account.');
+      }
+    }
     catch(e){error.textContent=accepted?'Saved to your account. Refresh the journal to see the updated history.':e.message;
       if(accepted&&!signal?.aborted){
         const refresh=document.createElement('button');refresh.type='button';refresh.className='secondary-button';refresh.textContent='Refresh journal';
-        refresh.onclick=async()=>{refresh.disabled=true;try{await onSaved('Journal updated.');}catch{error.textContent='Your reading is saved. Couldn’t refresh the journal. Try again.';refresh.disabled=false;}};
+        refresh.onclick=async()=>{refresh.disabled=true;try{await onSaved(receipt.textContent?null:'Journal updated.');}catch{error.textContent='Your reading is saved. Couldn’t refresh the journal. Try again.';refresh.disabled=false;}};
         button.after(refresh);refresh.focus();
       }
       if(!accepted&&!signal?.aborted){try{const latest=await refreshData();if(signal?.aborted||draft?.operationId!==body.operationId)return;const own=latest.entries.find(r=>r.source==='manual'&&r.entryKey===draft.id);if(own&&own.revision!==draft.revision){error.textContent+=' A saved version of this reading already exists; open it before making further changes.';}else{data=latest;draft.head=latest.revision;conflicts();persist();}}catch{}}

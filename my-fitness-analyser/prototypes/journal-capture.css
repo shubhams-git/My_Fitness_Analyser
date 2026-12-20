@@ -143,3 +143,5 @@
 .jr-v2 .jr-workspace:has(.jr-entry-panel[hidden]) {grid-template-columns:minmax(0,1fr)}
 .jr-main.jr-v2 .jr-facts>div>span {font-size:.8125rem}
 .jr-v2 .jr-import-panel p {text-wrap:pretty}
+.je-receipt{margin:14px 0 0;padding:9px 0 0;border-top:1px solid var(--color-divider);color:var(--color-text);font-size:.875rem;font-variant-numeric:tabular-nums;line-height:1.6}
+.je-receipt:empty{margin:0;padding:0;border:0}

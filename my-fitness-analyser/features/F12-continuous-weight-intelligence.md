@@ -1,5 +1,29 @@
 # F12 — continuous weight trend and Gemini insight
 
+## Weigh-in feedback and insight variety · 21 December 2026
+
+A confirmed new weigh-in reports its change beside the Save button. It compares
+against the preceding scale reading, even when that reading falls outside the
+visible chart range. A same-day entry can compare against an existing reading
+from the same day. A backdated entry looks backward from its own date. The latest
+comparison also appears in the weight summary.
+
+Prompt `journal-insight-v4` gives the model relative observations, comparable
+window medians, matched-gap comparisons and the latest reading's influence on the
+smoothed line. The prompt asks the model to investigate several comparisons and
+explain one in plain language. Each refresh uses a different angle from the
+last three and rejects an exact repeat of those headlines. The lesson can
+explain the recorded comparison or use the reviewed
+sources for scale variation, measuring conditions, smoothing and BMI.
+
+Apply `20261221090000_journal_refresh_context.sql` to pass prior findings across
+changes in the weight record on the legacy route. Existing results remain
+readable against the evidence they used. The durable route already has access
+to its last saved finding, so both refresh paths use the same prompt and checks.
+Use `scripts/qualify-analysis-route.mjs weight ergo --send --repeat` with a
+verified gateway configuration to review full replies and repeat an unchanged
+synthetic history.
+
 ## Open interpretation · 18 December 2026
 
 Journal gives GLM up to ninety days of relative weigh-ins and measured facts,
