@@ -9,12 +9,13 @@ notation and reads locally parsed sets when there is no matching review.
 Both migrations are applied to production. Training uses durable refresh with
 the qualified, guarded Ergo route. The compact Training prompt and bounded
 reasoning allowance passed all ten live synthetic cases, including event and
-weekly goal scenarios. The earlier output cap passed two of ten. GLM was
-ineligible and requests to the INTELLECT-4 and Liquid candidates returned 404
-with the configured routing rules. Journal and Workouts remain on their
-previous production routing while staged for their separate rollout gates.
+weekly goal scenarios. A production Training job saved a matched result in
+27.5 seconds. The revised Journal prompt also passed ten of ten synthetic cases,
+up from eight of ten. GLM was ineligible and requests to the INTELLECT-4 and
+Liquid candidates returned 404 with the configured routing rules. Journal and
+Workouts remain on their previous production routing during the Training pilot.
 
-The 229 automated tests and the foundation and cloud configuration checks
+The 230 automated tests and the foundation and cloud configuration checks
 passed. Mocked mobile Chromium and WebKit flows exercised reload, failure
 fallback and successful refresh. Production checks confirmed the scheduler,
 application assets and private endpoint rejection of unauthenticated requests.
