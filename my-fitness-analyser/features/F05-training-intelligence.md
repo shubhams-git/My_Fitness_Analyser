@@ -150,7 +150,7 @@ encryption secret. Reissue tickets by reloading after changing the secret.
 
 `node --env-file=<verified-configuration> scripts/qualify-analysis-route.mjs training ergo --send`
 exercises the current payload and validators with ten synthetic cases. Use
-`weight` for Journal. A 90% validation rate is the minimum for promotion.
+`weight` for Journal and `lift` for Workouts. A 90% validation rate is the minimum for promotion.
 Review the sample conclusions and the route’s data-handling policy before
 allowing member data. The command does not admit a route into production.
 OpenRouter requests require a zero-priced, data-collection-denied route.

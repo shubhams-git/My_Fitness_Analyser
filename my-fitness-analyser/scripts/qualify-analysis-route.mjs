@@ -4,10 +4,11 @@ import { journalInsight } from '../analysis/journal-insight.mjs';
 import { weightEvidence } from '../analysis/weight-evidence.mjs';
 import { coachingEvidence } from '../analysis/coaching-evidence.mjs';
 import { syntheticCoachingFixture } from './synthetic-coaching.mjs';
+import { liftAnalysisRequest } from '../api/lift-worker.mjs';
 
 const [kind,route,send]=process.argv.slice(2);
-if (!['training','weight'].includes(kind)||!Object.hasOwn(analysisRoutes,route)||send!=='--send'){
-  throw new Error('Choose training or weight, a route ID, and --send. Only generated records are used.');
+if (!['training','weight','lift'].includes(kind)||!Object.hasOwn(analysisRoutes,route)||send!=='--send'){
+  throw new Error('Choose training, weight or lift, a route ID, and --send. Only generated records are used.');
 }
 const anchor='2026-12-20';
 const event={date:'2026-12-27',distanceM:10000};
@@ -33,6 +34,13 @@ const weightCases=['steady','rise','fall','reversal','unusual-high','unusual-low
   const {facts,observations}=journalInsight(weightEvidence({points,anchor}));
   return {name,evidence:{facts,observations}};
 });
+const liftCases=['2 x 10 db','12.5 x 2 db','2 x 14.5 dumbbells','14 x 2 each hand','2 x 16 per hand','18 x 2 dumbbells',
+  '2 x 20 kg db','2 x 12.5 db each','15.5 x 2 kg each','2 x 16.5 kg dumbbells'].map((load,index)=>{
+    const value={exercises:[{sets:[{kind:'unknown',kg:null,reps:8,seconds:null,checked:true}]}]};
+    const input=[{load,movement:0,equipment:'dumbbell',checked:true}];
+    const expected=load.match(/[0-9]+(?:\.[0-9]+)?/g).map(Number).find(n=>n!==2);
+    return {name:`explicit-per-hand-${index+1}`,value,input,expected};
+  });
 if(!configuredAnalysisRoutes(kind,[route],process.env).includes(route))throw new Error('The chosen route lacks an eligible credential configuration.');
 
 // Keep the conservative total exposure below both the observed free credit
@@ -44,17 +52,19 @@ const reserve=async (_id,available,maximum)=>{
   hold=maximum;reserved+=hold;
   return true;
 };
-const cases=kind==='training'?trainingCases:weightCases;
-for (const {name,evidence} of cases){
+const cases={training:trainingCases,weight:weightCases,lift:liftCases}[kind];
+for (const {name,evidence,value,input,expected} of cases){
   hold=0;
-  const {payload,decode}=analysisJobRequest(kind,evidence);
+  const {payload,decode}=kind==='lift'?liftAnalysisRequest(value,input):analysisJobRequest(kind,evidence);
   const result=await attemptAnalysisRoute(route,{payload,decode,reserve,signal:AbortSignal.timeout(57000)});
   if(hold&&Number.isFinite(result.trace.creditCostUsd))reserved+=result.trace.creditCostUsd-hold;
   attempted++;
-  if(result.trace.code==='valid')valid++;
+  const set=result.value?.exercises?.[0]?.sets?.[0];
+  const useful=kind!=='lift'||set?.kind==='per-hand'&&set.kg===expected&&set.reps===8;
+  if(result.trace.code==='valid'&&useful)valid++;
   const example=result.value&&kind==='training'?{headline:result.value.headline,action:result.value.nextAction,signal:result.value.signalFactId}:
-    result.value?{headline:result.value.headline,facts:result.value.evidenceFactIds}:undefined;
-  console.log(JSON.stringify({case:name,code:result.trace.code,field:result.trace.field,elapsedMs:result.trace.elapsedMs,
+    kind==='lift'?set:result.value?{headline:result.value.headline,facts:result.value.evidenceFactIds}:undefined;
+  console.log(JSON.stringify({case:name,code:result.trace.code==='valid'&&!useful?'unresolved':result.trace.code,field:result.trace.field,elapsedMs:result.trace.elapsedMs,
     httpStatus:result.trace.httpStatus,finishReason:result.trace.finishReason,
     ...(result.trace.creditCostUsd!=null?{credits:result.trace.creditCostUsd}:{}),example}));
   if(['unavailable','rate-limited','credits','configuration','credential'].includes(result.trace.code))break;

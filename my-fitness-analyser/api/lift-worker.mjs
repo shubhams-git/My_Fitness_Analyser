@@ -17,22 +17,27 @@ Use per-hand for an explicit load per dumbbell, as in "2 x 12 kg db". Use extern
    {role:'user',content:JSON.stringify(input.map(({load,reps,unit,checked,equipment,movement,previousKind})=>({load,reps,unit,checked,equipment,movement,previousKind})))}]};
 }
 
-async function reviewUnresolved(api,r,guard,policy,{env,fetcher}){
- const rows=unresolvedLiftRows(r.value,r.input),selected=new Set(rows.map(row=>row.index));
- const finish=(route_id,trace,review,terminal,retry_seconds=0)=>rpc(api,'finish_lift_analysis',{
-  ...guard,route_id,trace:trace?JSON.parse(JSON.stringify(trace)):null,review,terminal,retry_seconds});
- const routes=configuredAnalysisRoutes('lift',policy.routes,env).filter(route=>!policy.reserved.includes(route));
+export function liftAnalysisRequest(value,input){
+ const rows=unresolvedLiftRows(value,input),selected=new Set(rows.map(row=>row.index));
  const decode=content=>{
   const picks=parseAnalysisDraft(content)?.rows;
   if(!Array.isArray(picks)||picks.length!==rows.length||new Set(picks.map(pick=>pick?.index)).size!==rows.length||
      picks.some(pick=>!selected.has(pick?.index)))throw new AnalysisDraftError('schema','rows');
   const byIndex=new Map(picks.map(pick=>[pick.index,pick]));
-  try{return reconcile(r.value,r.input,{rows:r.input.map((_,i)=>byIndex.get(i+1)??{index:i+1,kind:'unknown'})});}
+  try{return reconcile(value,input,{rows:input.map((_,i)=>byIndex.get(i+1)??{index:i+1,kind:'unknown'})});}
   catch{throw new AnalysisDraftError('evidence','notation');}
  };
  const payload={max_tokens:1200,response_format:{type:'json_schema',json_schema:{name:'lift_notation',strict:true,schema}},
   messages:[{role:'system',content:'Classify the recorded load for each supplied index. Use only the given notation, equipment and whether another set explicitly records a per-hand load. previousKind is a hint. Preserve uncertain values as unknown. Return each input index exactly once.'},
     {role:'user',content:JSON.stringify(rows)}]};
+ return {rows,payload,decode};
+}
+
+async function reviewUnresolved(api,r,guard,policy,{env,fetcher}){
+ const {rows,payload,decode}=liftAnalysisRequest(r.value,r.input);
+ const finish=(route_id,trace,review,terminal,retry_seconds=0)=>rpc(api,'finish_lift_analysis',{
+  ...guard,route_id,trace:trace?JSON.parse(JSON.stringify(trace)):null,review,terminal,retry_seconds});
+ const routes=configuredAnalysisRoutes('lift',policy.routes,env).filter(route=>!policy.reserved.includes(route));
  let remaining=2-policy.reserved.length;
  for(const route of rows.length?routes:[]){
   const budget=Date.parse(policy.deadline)-Date.now()-1500;
