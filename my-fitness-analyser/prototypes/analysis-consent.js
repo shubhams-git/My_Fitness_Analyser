@@ -26,7 +26,9 @@ export async function observeAnalysisRefresh({request,url,job,signal,onState}){
     const delay=Math.min(5000,Math.max(1000,job.pollAfterMs??2000));
     await new Promise(resolve=>setTimeout(resolve,delay));
     if(signal?.aborted)return;
-    const state=await request(url+'&view=job&id='+encodeURIComponent(job.jobId),{signal}).catch(()=>undefined);
+    const timeout=AbortSignal.timeout(Math.max(1,Math.min(7000,stop-Date.now())));
+    const pollSignal=signal?AbortSignal.any([signal,timeout]):timeout;
+    const state=await request(url+'&view=job&id='+encodeURIComponent(job.jobId),{signal:pollSignal}).catch(()=>undefined);
     if(state===undefined)continue;
     job=state.job;
     if(!signal?.aborted)onState(job);

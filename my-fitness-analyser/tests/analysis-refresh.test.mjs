@@ -8,6 +8,7 @@ import {AI_SHARING_DISCLOSURE} from '../prototypes/analysis-consent.js';
 import {ergoModel} from '../cloud/vercel-coaching.mjs';
 import {glmRoute} from '../cloud/openrouter-analysis.mjs';
 import {unresolvedLiftRows} from '../cloud/lift-records.mjs';
+import {privateHandler} from '../cloud/handler.mjs';
 
 const owner='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
 const env={ANALYSIS_JOB_SIGNING_KEY:'ad'.repeat(32),OPENROUTER_API_KEY:'synthetic',AI_GATEWAY_API_KEY:'synthetic',
@@ -101,6 +102,13 @@ test('a durable job recovers without a tab, preserves a saved brief on the scree
       canEnhance:true,review:{report:{evidenceHash:hash},fallback:'recorded'}})};
     const prepare=async()=>analysisRefreshStatus(engine,await view(),{env});
     const enqueue=({ticket})=>enqueueAnalysisRefresh(api,'training',{ticket,evidenceHash:hash},env);
+    const route=async(method,query,body)=>{
+      const origin='https://example.test';
+      const response={setHeader(){},end(payload){this.body=JSON.parse(payload);}};
+      await privateHandler({method,url:`/api/private?route=ai-review&${query}`,body,headers:{origin}},response,'ai-review',{
+        env:{...env,VERCEL:'1'},configReader:()=>({origin}),auth:async()=>api,libraryFactory:()=>({})});
+      return response;
+    };
     const delivery=async()=>{
       await db.exec('reset role');
       return (await db.query('select payload from delivery order by n desc limit 1')).rows[0].payload;
@@ -108,8 +116,12 @@ test('a durable job recovers without a tab, preserves a saved brief on the scree
     const process=async(opts)=>{const payload=await delivery();await use('','anon');await runAnalysisRefresh(api,payload,{env,...opts});};
 
     await use(owner);
-    const pending=await prepare(),first=await enqueue(pending);
+    const pending=await prepare();
+    const queued=await route('POST','enrich=1',{ticket:pending.ticket,evidenceHash:hash});
+    assert.equal(queued.statusCode,202);
+    const first=queued.body.job;
     assert.equal(pending.review.fallback,'recorded');assert.equal(first.state,'queued');
+    assert.equal((await route('GET','view=job&id='+first.jobId)).body.job.state,'queued');
     assert.equal((await enqueue(pending)).jobId,first.jobId);
     await use(other);assert.equal((await view(first.jobId)).job,null);
     await assert.rejects(enqueueAnalysisRefresh({...api,config:{owner:other}},'training',{ticket:pending.ticket,evidenceHash:hash},env),{status:400});
