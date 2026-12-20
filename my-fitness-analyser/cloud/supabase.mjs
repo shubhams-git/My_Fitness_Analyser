@@ -56,8 +56,26 @@ export class SupabaseApi {
 export class CloudLibrary extends LocalLibrary {
   constructor(api){super(null);this.api=api;this.owner=api.config.owner;}
   async snapshot(){const rows=await this.api.json(`/rest/v1/fitness_libraries?owner_id=eq.${this.owner}&select=revision,state`);if(!Array.isArray(rows))throw new CloudError(503,'The private library could not be read.');return rows[0]||{revision:0,state:emptyLibrary()};}
-  async read(){
-    const [snapshot,evidence]=await Promise.all([this.snapshot(),activityEvidence(this.api)]),data=structuredClone(snapshot.state);
+  async garminRecords({compact=false}={}){
+    if(!this.api.config.memberAccounts)return [];
+    return ownerRows(this.api,'fitness_garmin_recordings','activity_id,source_hash,feedback,'+(compact?'summary':'recording'),'order=activity_id');
+  }
+  mergeGarminRecords(data,rows){
+    for(const row of rows){
+      const activity=row.recording??row.summary;
+      if(activity)data.activities[row.activity_id]=activity;
+      else delete data.activities[row.activity_id];
+      if(row.feedback)data.feedback[row.activity_id]=row.feedback;
+      else delete data.feedback[row.activity_id];
+      if(row.source_hash)data.originals[row.source_hash]={key:`${this.owner}/originals/${row.source_hash}.fit`};
+    }
+  }
+  async read({activityId}={}){
+    const compact=activityId!==undefined;
+    const [snapshot,evidence,recordings,metadata]=await Promise.all([this.snapshot(),activityEvidence(this.api),this.garminRecords({compact}),
+      this.api.config.memberAccounts?this.api.json('/rest/v1/rpc/garmin_live_metadata'):null]);
+    const data={...structuredClone(snapshot.state),...metadata};
+    this.mergeGarminRecords(data,recordings);
     data.activityAliases={};
     for(const activity of evidence.activities){
       for(const alias of activity.legacyAliases){data.activityAliases[alias]=activity.id;if(!data.feedback[activity.id]&&data.feedback[alias])data.feedback[activity.id]={...data.feedback[alias],revision:0};delete data.activities[alias];delete data.feedback[alias];}
@@ -65,6 +83,14 @@ export class CloudLibrary extends LocalLibrary {
     }
     Object.assign(data.feedback,evidence.feedback);
     data.activities=Object.fromEntries(Object.entries(data.activities).filter(([,a])=>!a.synthetic&&a.date>='2026-07-01'));
+    if(compact){
+      const selected=activityId||Object.values(data.activities).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||
+        (b.time||'').localeCompare(a.time||'')||a.id.localeCompare(b.id))[0]?.id;
+      if(recordings.some(row=>row.activity_id===selected&&row.summary)){
+        const [row]=await ownerRows(this.api,'fitness_garmin_recordings','recording','activity_id=eq.'+encodeURIComponent(selected));
+        if(row?.recording)data.activities[selected]=row.recording;
+      }
+    }
     return data;
   }
   async save(id,draft){
@@ -74,7 +100,7 @@ export class CloudLibrary extends LocalLibrary {
     try{value=validateFeedback(draft);}catch(error){throw new CloudError(400,error.message);}
     const expected=Number(draft.revision||0);
     if(!Number.isSafeInteger(expected)||expected<0)throw new CloudError(400,'Reload this check-in before saving.');
-    const rpc=legacy?'save_legacy_activity_feedback':'save_activity_feedback';
+    const rpc=legacy?(this.api.config.memberAccounts?'save_garmin_live_feedback':'save_legacy_activity_feedback'):'save_activity_feedback';
     const response=await this.api.request('/rest/v1/rpc/'+rpc,{method:'POST',body:{target_activity:id,expected_revision:expected,new_state:value}});
     if([403,404].includes(response.status))throw new CloudError(response.status,'This session could not be found in your private record.');
     if(response.status===409)throw new CloudError(409,'Your check-in changed on another device. Reload before saving.');
@@ -89,7 +115,15 @@ export class CloudLibrary extends LocalLibrary {
     const response=await this.api.request('/rest/v1/rpc/save_coaching_preference',{method:'POST',body:{preference:key,new_value:value}});
     if(!response.ok)throw new CloudError(503,'This setting could not be saved. Please retry.');
   }
-  async import(bytes,...args){if(decodeActivity(bytes).date<'2026-07-01')throw new CloudError(400,'This app currently keeps activity history from July 2026 onwards.');return super.import(bytes,...args);}
+  async import(bytes,...args){
+    const activity=decodeActivity(bytes);
+    if(activity.date<'2026-07-01')throw new CloudError(400,'This app currently keeps activity history from July 2026 onwards.');
+    if(this.api.config.memberAccounts){
+      const [existing]=await ownerRows(this.api,'fitness_garmin_recordings','recording','source_hash=eq.'+activity.sourceHash);
+      if(existing)return {activity:existing.recording,duplicate:true};
+    }
+    return super.import(bytes,...args);
+  }
   async storeOriginals(originals,{signal}={}){
     await parallelRead(Object.entries(originals),async ([hash,original])=>{
       if(typeof original!=='string')return;
@@ -120,13 +154,14 @@ export class CloudLibrary extends LocalLibrary {
       const data={...state,activities:{...state.activities},feedback:{...state.feedback},originals:{...state.originals}};
       const result=await fn(data);
       const originals=changes(state.originals,data.originals);
-      await this.storeOriginals(originals,{signal});
-      const response=await this.api.request('/rest/v1/rpc/commit_garmin_sync_batch',{method:'POST',signal,body:{
-        expected_revision:revision,
-        changed_activities:changes(state.activities,data.activities),removed_activities:removed(state.activities,data.activities),
+      const batch={changed_activities:changes(state.activities,data.activities),removed_activities:removed(state.activities,data.activities),
         changed_feedback:changes(state.feedback,data.feedback),removed_feedback:removed(state.feedback,data.feedback),
         new_originals:originals,sync_metadata:Object.fromEntries(['garminSync','garminRecovery','garminHeartProfile']
-          .filter(key=>data[key]!==state[key]).map(key=>[key,data[key]]))
+          .filter(key=>data[key]!==state[key]).map(key=>[key,data[key]]))};
+      if(!Object.values(batch).some(value=>Object.keys(value).length))return result;
+      await this.storeOriginals(originals,{signal});
+      const response=await this.api.request('/rest/v1/rpc/commit_garmin_sync_batch',{method:'POST',signal,body:{
+        expected_revision:revision,...batch
       }}).catch(()=>{throw new CloudError(503,'The database did not respond while saving Garmin activities. Try syncing again.');});
       if(response.ok)return result;
       if(response.status!==409)throw new CloudError(503,'The Garmin activities could not be saved. Try syncing again.');
@@ -145,7 +180,10 @@ export class CloudLibrary extends LocalLibrary {
     throw new CloudError(409,'Another save is in progress. Please retry.');
   }
   async exportBackup(){
-    const backup=structuredClone((await this.snapshot()).state);
+    const [snapshot,recordings,metadata]=await Promise.all([this.snapshot(),this.garminRecords(),
+      this.api.config.memberAccounts?this.api.json('/rest/v1/rpc/garmin_live_metadata'):null]);
+    const backup={...structuredClone(snapshot.state),...metadata};
+    this.mergeGarminRecords(backup,recordings);
     const before=await ownerRows(this.api,'journal_heads');
     for(const [hash,original]of Object.entries(backup.originals)){const response=await this.api.request('/storage/v1/object/fitness-private/'+original.key);if(!response.ok)throw new CloudError(503,'A backup original could not be read.');backup.originals[hash]=Buffer.from(await response.arrayBuffer()).toString('base64');}
     const tables={};await parallelRead(['activities','activity_sources','source_accounts','raw_assets','activity_source_assets','activity_segments','activity_feedback','ingestion_runs','ingestion_items','record_changes','fitness_profiles','screenshot_submissions','ai_preferences','ai_consent_events','training_zone_versions','training_goal_versions','analysis_reports','body_measurements','journal_sessions','journal_imports','journal_heads','journal_mutations','strength_entries','weight_ai_preferences','weight_ai_consent_events','weight_analysis_reports'],async table=>{tables[table]=await ownerRows(this.api,table);});

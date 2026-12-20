@@ -18,3 +18,14 @@
 @media(prefers-reduced-motion:reduce){.tr-activity{transition:none}}
 
 .tr-loading-line{height:2px;background:var(--color-divider)}.tr-loading-line::after{content:"";display:block;width:3rem;height:100%;background:var(--color-accent)}
+.td-garmin-record {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .75rem 1.25rem;
+  flex-wrap: wrap;
+  padding: .85rem 0;
+  border-block-start: 1px solid var(--color-border);
+}
+.td-garmin-record:last-child { margin-block-end: 1.25rem; }
+.td-garmin-record small { display: block; color: var(--color-muted); }

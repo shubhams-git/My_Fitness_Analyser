@@ -12,7 +12,7 @@ const summaryFields=['distance','duration','elapsedDuration','movingDuration','a
 const listFields=[...summaryFields,'activityName','calories','trainingEffect','anaerobicTrainingEffect',
   ...Array.from({length:5},(_,i)=>'hrTimeInZone_'+(i+1))];
 const normalizedTime=value=>typeof value==='string'?value.replace(' ','T').slice(0,19):null;
-const listSignature=item=>createHash('sha256').update(JSON.stringify([item.activityType.typeKey,
+export const garminListSignature=item=>createHash('sha256').update(JSON.stringify([item.activityType.typeKey,
   ...listFields.map(field=>field.startsWith('startTime')?normalizedTime(item[field]):item[field]??null)])).digest('hex');
 
 export function garminFailure(error,fallback='provider'){
@@ -83,7 +83,7 @@ export async function syncGarminStep(library,key,{offset=0,previousId,hadFailure
           result.skipped++;
           continue;
         }
-        const signature=listSignature(item);
+        const signature=garminListSignature(item);
         if(!changed(item,saved.get(id),signature)){
           result.unchanged++;
           continue;

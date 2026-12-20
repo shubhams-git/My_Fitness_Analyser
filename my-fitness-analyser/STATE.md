@@ -1,5 +1,16 @@
 # Current state
 
+## 20 December 2026 · Durable Garmin activity discovery
+
+Garmin recent checks, FIT imports, history, and recovery now run independently.
+Account can request a fresh check. Training and Sessions show a pending Garmin
+summary while the original arrives. New Garmin writes use one row per recording
+and preserve existing IDs, originals, and check-in revisions. The foundation,
+cloud configuration, and 225 automated tests passed. See the
+[feature and deployment sequence](features/F04-garmin-local-sync.md#background-sync-20-december-2026).
+
+Next action is to verify a newly saved watch activity on a physical iPhone.
+
 ## 18 December 2026 · Evidence-driven prompts
 
 Journal now provides relative weigh-ins and measured comparisons to the model.
@@ -628,7 +639,7 @@ Work stays on master; no new branch for this increment.
   user/device observation; synthetic SQL/UI tests do not claim those checks.
 - NRC/Strava uploads are private intake, not automatic extraction or an operator
   review UI. Previously published NRC history is available to its owner.
-- No scheduled sync, training-plan editor or search grounding.
+- The training-plan editor and search grounding remain future work.
   Opted-in members can explicitly request a run briefing; ordinary browsing and
   declined accounts never trigger personal Gemini calls. See F08 for exact tests.
 - Standalone weight insight has its own sharing choice and explicit Generate/Update

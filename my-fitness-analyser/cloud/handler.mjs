@@ -7,7 +7,7 @@ import { randomUUID,createHash } from 'node:crypto';
 import { CloudLibrary,CloudError,cloudConfig } from './supabase.mjs';
 import { acceptInvitation,authOptions,authorize,finishAuth,register,requireOrigin,signIn,signOut,startOAuth } from './auth.mjs';
 import { GarminCredentials } from './garmin-credentials.mjs';
-import { queueGarmin } from './garmin-queue.mjs';
+import { garminLiveStatus } from './garmin-live.mjs';
 import { trainingDataset } from '../prototypes/training-data.mjs';
 import { activityKind, recordedRunIntent } from '../prototypes/activity-kind.js';
 import { CloudJournal,journalProjection,localDay } from './journal.mjs';
@@ -195,7 +195,7 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     }
     if(route==='data'&&request.method==='GET'){
       const params=new URL(request.url,'http://localhost').searchParams;
-      const [data,zoneVersions]=await Promise.all([library.read(),new CloudZones(api).versions()]);
+      const [data,zoneVersions]=await Promise.all([library.read({activityId:params.get('activity')??undefined}),new CloudZones(api).versions()]);
       const full=Object.values(data.activities).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.time||'').localeCompare(a.time||'')||a.id.localeCompare(b.id));
       const defaultId=full[0]?.id||null,requested=params.get('activity');
       const id=(data.activityAliases&&Object.hasOwn(data.activityAliases,requested)?data.activityAliases[requested]:requested)||defaultId;
@@ -214,9 +214,12 @@ export async function privateHandler(request,response,route,{configReader=cloudC
     if(route==='feedback'&&request.method==='POST'){const body=JSON.parse((await readBody(request,8192)).toString());send(200,await library.save(body?.id,body?.draft));return;}
     if(route==='import'&&request.method==='POST'){send(200,await library.import(await readBody(request)));return;}
     if(route==='restore'&&request.method==='POST'){send(200,await library.restore(JSON.parse((await readBody(request)).toString())));return;}
-    if(route==='sync'&&request.method==='POST'){
+    if(route==='sync'&&['GET','POST'].includes(request.method)){
       const params=new URL(request.url,'http://localhost').searchParams;
-      send(200,await queueGarmin(api,credentials,{force:params.get('force')==='1',observe:params.get('observe')==='1'}));return;
+      const nudge=request.method==='POST'&&params.get('observe')!=='1';
+      const state=await garminLiveStatus(api,credentials,{nudge,manual:nudge&&params.get('force')==='1'});
+      if(state?.status==='disconnected')throw new CloudError(409,'Connect Garmin in Account before syncing your account.');
+      send(200,state);return;
     }
     if(route==='export'&&request.method==='GET'){
       const data=await library.exportBackup(),key=`${api.config.owner}/exports/${randomUUID()}.json`;

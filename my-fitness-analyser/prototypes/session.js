@@ -159,7 +159,7 @@ function publishGarmin(state){
   garminEvents.dispatchEvent(new CustomEvent('state',{detail:state}));
 }
 
-export function startGarminCheck({force=false}={}){
+export function startGarminCheck({force=false,observe=false}={}){
   garminEnabled=true;
   if(garminRequest){
     const signal=sessionRequests.signal;
@@ -171,19 +171,18 @@ export function startGarminCheck({force=false}={}){
     publishGarmin({...garminState,status:'offline'});
     return;
   }
-  // Posting creates one member job. Polls are observers only, never the
-  // engine for the next batch. The database dispatches every continuation.
-  const observe=!force&&garminState?.pending===true&&garminState.status==='checking';
-  if(!observe)publishGarmin({...garminState,status:'checking',phase:'starting'});
+  // A page can bring the next provider check forward. All scheduled checks
+  // and FIT retries continue independently of this observer.
+  if(!observe&&(!garminState||force))publishGarmin({...garminState,status:'checking',phase:'starting'});
   const signal=sessionRequests.signal;
   const path='/api/garmin/sync?force='+Number(force)+(observe?'&observe=1':'');
-  garminRequest=privateJson(path,{method:'POST',signal,keepalive:true}).then(next=>{
+  garminRequest=privateJson(path,observe?{signal}:{method:'POST',signal,keepalive:true}).then(next=>{
     const changed=next.changedAt&&next.changedAt!==garminState?.changedAt;
     if(changed)invalidateFor('/api/garmin/sync');
     publishGarmin(next);
     if(changed)dispatchEvent(new Event('mfa-garmin-saved'));
     if(next.status==='disconnected')garminEnabled=false;
-    return Math.max(1,next.retryIn??60)*1000;
+    return (!observe&&next.status==='checking'?1:Math.max(1,next.retryIn??45))*1000;
   }).catch(error=>{
     if(signal.aborted||error.name==='AbortError')return;
     if(error.status===409){
@@ -192,18 +191,19 @@ export function startGarminCheck({force=false}={}){
       return;
     }
     publishGarmin({...garminState,status:navigator.onLine?'unavailable':'offline'});
-    return 60000;
+    return 15000;
   }).then(delay=>{
     if(signal.aborted||delay===undefined||!garminEnabled)return;
     garminDue=Date.now()+delay;
-    garminTimer=setTimeout(()=>startGarminCheck(),delay);
+    garminTimer=setTimeout(()=>startGarminCheck({observe:true}),delay);
   }).finally(()=>{garminRequest=null;});
   return garminRequest;
 }
 
 export function resumeGarmin(){
-  if(garminState?.status==='offline'&&navigator.onLine||garminState?.pending&&!document.hidden)garminDue=0;
-  if(garminEnabled)startGarminCheck();
+  if(!garminEnabled||document.hidden)return;
+  garminDue=0;
+  startGarminCheck();
 }
 
 export async function logout(){

@@ -1,5 +1,14 @@
 # Decision register
 
+## 20 December 2026 · Separate Garmin discovery from recording import
+
+Run Personal API discovery from a durable database schedule and let a signed-in
+browser request an earlier check. Split discovery, FIT ingestion, history, and
+recovery so a delayed file or history scan cannot hold up the new-activity list.
+Store new or updated recordings individually under the existing owner and
+activity IDs. Keep API key encryption, private FIT originals, and check-in
+revisions. See the [design and rollout](features/F04-garmin-local-sync.md#background-sync-20-december-2026).
+
 ## 18 December 2026 · Let the evidence drive AI findings
 
 Journal gives the model relative weigh-ins and checked aggregate facts. The

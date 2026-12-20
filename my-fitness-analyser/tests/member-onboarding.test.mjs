@@ -6,7 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { acceptInvitation,finishAuth,register,startOAuth } from '../cloud/auth.mjs';
 import { GarminCredentials,openGarminKey,sealGarminKey } from '../cloud/garmin-credentials.mjs';
 import { privateHandler } from '../cloud/handler.mjs';
-import { runGarminDispatch } from '../api/garmin-worker.mjs';
+import { runGarminLiveTask } from '../cloud/garmin-live.mjs';
 
 const first='11111111-1111-4111-8111-111111111111',second='22222222-2222-4222-8222-222222222222',outsider='33333333-3333-4333-8333-333333333333';
 const config={url:'https://example.supabase.co',origin:'https://fitness.test',key:'publishable',owner:first,memberAccounts:true};
@@ -112,28 +112,20 @@ test('Garmin keys are verified before save and ciphertext cannot be moved betwee
 
 test('live-mode onboarding and sync only look up the authenticated member credential',async t=>{
   const reads=[],providerRequests=[],owner=second;
-  let stored=[],envelope,checkpoint;
+  let stored=[],checkpoint;
   const token='a.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+1200})).toString('base64url')+'.b';
   const api={token,config:{...config,owner},user:{id:owner},json:async(path,options)=>{
     reads.push(path);
-    if(path.endsWith('request_garmin_dispatch')){
-      if(!stored.length)return {disconnected:true};
-      envelope=options.body.sealed;
-      return {job:{},busy:true,pending:true,queued:true};
+    if(path.endsWith('garmin_live_status')){
+      if(!stored.length)return {status:'disconnected'};
+      assert.deepEqual(options.body,{nudge:true,manual:false});
+      return {status:'checking',pending:true,phase:'queued'};
     }
-    if(path.endsWith('take_garmin_dispatch'))return {owner,envelope,lease:first};
-    if(path.endsWith('end_garmin_dispatch'))return true;
-    if(path.endsWith('garmin_sync_snapshot'))return {revision:0,state:libraryState};
     if(path.includes('fitness_garmin_credentials'))return stored;
-    if(path.endsWith('claim_garmin_check'))return {claimId:'lease',job:{}};
-    if(path.endsWith('finish_garmin_check')){checkpoint=options.body.job;return true;}
     return [];
   }};
-  const libraryState={activities:{}};
   const dependencies={env:{VERCEL:'1',GARMIN_PERSONAL_API_KEY:'legacy',GARMIN_CREDENTIAL_ENCRYPTION_KEY:masterKey},
-    configReader:()=>config,auth:async()=>api,libraryFactory:()=>({
-      garminSnapshot:async()=>({revision:0,state:libraryState}),mutateGarmin:async update=>update(libraryState)
-    })};
+    configReader:()=>config,auth:async()=>api,libraryFactory:()=>({})};
   const run=async(route,method='GET')=>{
     const out=response();
     await privateHandler({method,url:'/api/'+route,headers:{origin:config.origin}},out,route,dependencies);
@@ -156,19 +148,22 @@ test('live-mode onboarding and sync only look up the authenticated member creden
   assert.equal(synced.statusCode,200);
   assert.equal(JSON.parse(synced.body).phase,'queued');
   assert.equal(providerRequests.length,0);
-  await runGarminDispatch({id:first,capability:second},{
-    env:{...dependencies.env,SUPABASE_URL:config.url,SUPABASE_ANON_KEY:config.key,APP_ORIGIN:config.origin},
-    makeApi:(cfg,bearer)=>{
-      if(bearer){assert.equal(bearer,token);assert.equal(cfg.owner,second);}
-      return api;
+  await runGarminLiveTask({id:first,capability:second},{config,json:async(path,{body})=>{
+    reads.push(path);
+    if(path.endsWith('take_garmin_live_task'))return {owner,envelope:stored[0].envelope,lease:first,kind:'recent'};
+    if(path.endsWith('finish_garmin_live_task')){
+      checkpoint=body.result;
+      return true;
     }
-  });
-  assert.ok(checkpoint.lastSuccessAt);
+  }},masterKey);
+  assert.equal(checkpoint.status,'current');
+  assert.deepEqual(checkpoint.items,[]);
+  assert.ok(checkpoint.bearer&&!checkpoint.bearer.includes('synthetic.access.token'));
   assert.ok(providerRequests.length>0);
   assert.ok(!synced.body.includes(garminKey));
   assert.ok(providerRequests.every(url=>url.startsWith('https://personal.connectapi.garmin.com/')));
-  assert.equal(reads.at(-2),'/rest/v1/rpc/finish_garmin_check');
-  assert.equal(reads.at(-1),'/rest/v1/rpc/end_garmin_dispatch');
+  assert.equal(reads.at(-2),'/rest/v1/rpc/take_garmin_live_task');
+  assert.equal(reads.at(-1),'/rest/v1/rpc/finish_garmin_live_task');
 });
 
 test('database claims only verified invited emails and isolates encrypted credentials by member',async()=>{

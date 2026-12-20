@@ -256,13 +256,14 @@ const garminForm=$('#garmin-key-form'),garminKey=$('#garmin-key'),replaceKey=$('
 const checkGarmin=$('#sync-garmin'),garminBadge=$('#garmin-status');
 let garminConnected=false,garminState;
 const syncCopy={
- idle:['Automatic','Garmin checks for new data when you open the app.'],
+ idle:['Automatic','The app checks Garmin in the background, even when this page is closed.'],
  checking:['Checking','Requesting a Garmin check…'],
  queued:['Queued','The check is queued. You can leave this page.'],
  activities:['Syncing','Checking recent activities in the background. You can leave this page.'],
  history:['Syncing','Checking older recordings. New activities appear in Training as they are saved.'],
  wellness:['Recovery data','Activity check complete. Updating sleep, HRV and steps in the background.'],
- current:['Up to date','The latest Garmin check is complete.'],
+ current:['Checked','The latest Garmin activity check is complete.'],
+ importing:['Activity found','Garmin listed a new activity. The full recording is importing in the background.'],
  reconnect:['Reconnect','Replace your Personal API key to resume automatic checks.'],
  'original-pending':['Waiting for Garmin','Garmin listed a session and is still preparing the original recording.'],
  'rate-limited':['Waiting for Garmin','Garmin asked us to wait. This check will retry automatically.'],
@@ -270,7 +271,7 @@ const syncCopy={
  'history-limit':['History limit','Garmin returned more than 1,000 activities. Your saved sessions are available.'],
  incomplete:['Sync incomplete','Some Garmin activities could not be imported. You can try again.'],
  provider:['Garmin unavailable','Garmin didn’t respond. Your saved activities are available.'],
- storage:['Sync delayed','The app couldn’t confirm the save. You can try again.'],
+ storage:['Sync delayed','The app couldn’t confirm the save. It will retry automatically.'],
  unavailable:['Sync delayed','The check couldn’t finish. You can try again.'],
  offline:['Offline','Garmin will be checked when you’re back online.'],
  disconnected:['Reconnect','Save your Personal API key to resume automatic checks.']
@@ -278,7 +279,9 @@ const syncCopy={
 function showGarminStatus(){
  const {status='idle',lastSuccessAt,imported=0,updated=0,activityId}=garminState??{};
  const phase=garminState?.phase;
- const key=status==='checking'&&phase!=='starting'&&phase?(phase==='recovery'?'wellness':phase):status;
+ const pendingActivity=garminState?.pendingActivities?.[0];
+ const key=status==='checking'&&phase!=='starting'&&phase?(phase==='recovery'?'wellness':phase):
+  status==='current'&&pendingActivity?(syncCopy[pendingActivity.status]?pendingActivity.status:'importing'):status;
  const [label,message]=syncCopy[key]??syncCopy.unavailable;
  const attention=!['idle','checking','current'].includes(status);
  garminBadge.textContent=garminConnected?label:'Not connected';
@@ -289,7 +292,8 @@ function showGarminStatus(){
   updated?`${updated} ${updated===1?'activity':'activities'} updated`:''].filter(Boolean).join(' · ');
  const retry=garminState?.pending&&attention&&garminState.retryIn>0
   ?' Next attempt in about '+Math.ceil(garminState.retryIn/60)+' min.':'';
- const copy=(saved?`${saved}. ${status==='current'?'':message}`.trim():message)+retry;
+ const copy=(pendingActivity?.title?`${pendingActivity.title}. ${message}`:
+  saved?`${saved}. ${status==='current'?'':message}`.trim():message)+retry;
  const messageNode=$('#garmin-sync-message');
  if(messageNode.textContent!==copy)messageNode.textContent=copy;
  const timestamp=$('#garmin-last-check'),time=timestamp.querySelector('time');

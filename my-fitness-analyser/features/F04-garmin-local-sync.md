@@ -126,3 +126,46 @@ Training and Sessions while later work continues. Recovery runs separately,
 normally once an hour, and can be refreshed by a manual check. Provider requests
 retry transient failures within a deadline and respect longer retry delays.
 The existing supported history window and activity types apply.
+
+## Background sync, 20 December 2026
+
+Production showed repeated `storage` errors on both connections while the old
+cron job continued to run. A read-only provider probe took about 800 ms for the
+activity list and about 500 ms each for detail and original, after a 1.3-second
+token exchange. A rollback-only execution of the old library write hit the database
+statement timeout. The old write rebuilt a 12–14 MB owner library, including routes,
+even when the change involved a single activity or recovery update. Its retries
+also depended on an expiring browser access token.
+
+| Option | Trade-off |
+| --- | --- |
+| Garmin Business Activity API | Garmin can deliver activity events after Connect receives them. Requires an approved business integration. |
+| Always-on worker polling Garmin Personal | Can poll on the same cadence without a browser. Adds a service to operate and remains subject to Garmin's data availability and rate limits. |
+| Hosted scheduled Personal API with an app-open check | Uses the existing Supabase and Vercel services. The app can detect a run with a small list request and recover through a persistent queue after the browser closes. This is the current implementation. |
+| Strava or unofficial Garmin sign-in | Adds a second source or relies on a consumer login flow and its changing authentication requirements. |
+
+Supabase checks for due work every 15 seconds. An idle connection checks Garmin
+roughly once a minute. Launch, foregrounding, and **Check now** can bring the
+recent check forward. Discovery writes a small pending summary before FIT processing.
+Training and Sessions display that summary, then refresh after the complete
+record commits. History and recovery have separate schedules. The account's
+provider backoff applies across tasks and a revoked key pauses the connection.
+
+Each Vercel invocation receives a one-time task ticket. Its database lease limits
+recording access to one owner and expires when the invocation finishes or stalls.
+The stored member Garmin key starts the worker independently of Supabase Auth
+sessions. The worker reuses an encrypted Garmin bearer briefly to limit Garmin
+token exchanges. Recording commit and cache version update share one transaction.
+The previous library remains readable and new recordings and changes are stored
+per activity. Backups combine both stores. FIT downloads can retry independently.
+
+Apply `20261220170000_garmin_live_sync.sql`, deploy the matching application, and
+then apply `20261220170100_activate_garmin_live_sync.sql` to turn off the old
+cron job and start the new scheduler. Pause `mfa-garmin-live` to stop scheduled
+delivery. The new read path should stay deployed so saved recordings remain visible.
+
+The latency target is to display a summary within 3–4 seconds of opening Training
+when Garmin already serves the run and both services respond normally. Garmin
+controls delivery from the watch to Connect and availability of the original FIT.
+See the [Garmin delivery options](https://developer.garmin.com/gc-developer-program/)
+and [Supabase Cron scheduling](https://supabase.com/docs/guides/cron/quickstart).

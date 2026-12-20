@@ -144,14 +144,14 @@ test('returning from Workouts only observes an existing job and updates Training
   await startGarminCheck();
   assert.ok(viewSnapshot(training,'training'));
   document.hidden=true;
-  t.mock.timers.tick(3000);
+  t.mock.timers.tick(1000);
   assert.equal(paths.length,1);
   document.hidden=false;
   resumeGarmin();
   await startGarminCheck();
   assert.deepEqual(paths,[
     {path:'/api/garmin/sync?force=0',keepalive:true,method:'POST'},
-    {path:'/api/garmin/sync?force=0&observe=1',keepalive:true,method:'POST'}
+    {path:'/api/garmin/sync?force=0',keepalive:true,method:'POST'}
   ]);
   assert.deepEqual(events,['mfa-garmin-saved']);
   assert.equal(viewSnapshot(training,'training'),undefined);

@@ -2,6 +2,7 @@ import { CloudLibrary, SupabaseApi, cloudConfig } from '../cloud/supabase.mjs';
 import { GarminCredentials,openGarminKey } from '../cloud/garmin-credentials.mjs';
 import { checkGarmin } from '../cloud/garmin-check.mjs';
 import { tokenScope } from '../cloud/garmin-queue.mjs';
+import { runGarminLiveTask } from '../cloud/garmin-live.mjs';
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const retryable=new Set(['incomplete','original-pending','provider','storage','recovery','rate-limited']);
@@ -38,7 +39,8 @@ export default async function garminWorker(request,response){
   }catch{}
   if(!uuid.test(data?.id)||!uuid.test(data?.capability)){response.statusCode=400;response.end();return;}
   try{
-    await runGarminDispatch(data);
+    if(data.version===2)await runGarminLiveTask(data,new SupabaseApi(cloudConfig()),process.env.GARMIN_CREDENTIAL_ENCRYPTION_KEY);
+    else await runGarminDispatch(data);
     response.statusCode=204;
   }catch(error){
     console.warn('Garmin dispatch failed',error.status||'internal');

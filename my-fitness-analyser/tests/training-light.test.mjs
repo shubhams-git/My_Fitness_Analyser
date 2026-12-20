@@ -32,7 +32,7 @@ test('Training projection stays current on writes and excludes private detail an
       '20261107_body_journal.sql','20261107_training_intelligence.sql','20261108_strength_journal.sql','20261108_weight_intelligence.sql','20261110_goals_and_model_routes.sql'])
       await db.exec(await migration(name));
     // The snapshot reads only the owner's existence flag from the credential table.
-    await db.exec(`create table public.fitness_garmin_credentials(owner_id uuid primary key,envelope text);
+    await db.exec(`create table public.fitness_garmin_credentials(owner_id uuid primary key,envelope text,updated_at timestamptz default now());
       alter table public.fitness_garmin_credentials enable row level security;
       grant select on public.fitness_garmin_credentials to authenticated;
       create policy own_credential on public.fitness_garmin_credentials for select to authenticated using(owner_id=auth.uid());
@@ -113,6 +113,72 @@ test('Training projection stays current on writes and excludes private detail an
     await db.exec('set role anon');
     await assert.rejects(db.query('select training_light_snapshot()'),{code:'42501'});
     await assert.rejects(db.query('select garmin_sync_snapshot()'),{code:'42501'});
+
+    await db.exec(`reset role; create schema net;
+      create table public.delivery(n serial,body jsonb);
+      create function net.http_post(url text,body jsonb,timeout_milliseconds integer) returns int
+        language sql as $$insert into public.delivery(body) values(body) returning n$$;
+      create table public.training_worker_config(singleton boolean,origin text);
+      insert into public.training_worker_config values(true,'https://test.example');
+      grant select,insert on storage.objects to anon;`);
+    await db.exec(await migration('20261205100000_garmin_sync_checkpoint.sql'));
+    await db.exec(await migration('20261220170000_garmin_live_sync.sql'));
+    const rpc=async(name,...args)=>(await db.query(`select ${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) as value`,args)).rows[0].value;
+    const ticket=async()=>{
+      await db.exec('reset role');
+      return (await db.query('select body from delivery order by n desc limit 1')).rows[0].body;
+    };
+    const claim=async ({id,capability})=>{
+      await db.exec('set role anon');
+      return rpc('take_garmin_live_task',id,capability);
+    };
+    await switchOwner(owner);
+    await assert.rejects(rpc('dispatch_garmin_live',owner),{code:'42501'});
+    assert.equal((await rpc('garmin_live_status',true,false)).status,'checking');
+    const listing=await ticket();
+    assert.deepEqual(Object.keys(listing).sort(),['capability','id','version']);
+    const scan=await claim(listing);
+    assert.equal(scan.kind,'recent');
+    assert.equal(await claim(listing),null);
+    const signature='1'.repeat(64),sourceHash='2'.repeat(64),activityId='fit-'+sourceHash,providerId='1234';
+    const item={id:providerId,signature,summary:{activityName:'New run',startTimeLocal:anchor+'T10:00:00',distance:5000,type:'running'}};
+    assert.equal(await rpc('finish_garmin_live_task',listing.id,scan.lease,{status:'current',items:[item]}),true);
+    const enrichment=await ticket();
+    const importing=await claim(enrichment);
+    assert.equal(importing.kind,'fit');
+    assert.equal(importing.item.id,providerId);
+    await db.exec('reset role');
+    await switchOwner(other);
+    assert.equal((await rpc('garmin_live_status',false,false)).status,'disconnected');
+    await db.exec('reset role');
+    await switchOwner(owner);
+    assert.equal((await rpc('garmin_live_status',false,false)).pendingActivities[0].title,'New run');
+    await db.exec('reset role; set role anon');
+    const object=whose=>whose+'/originals/'+sourceHash+'.fit';
+    const store=whose=>db.query("insert into storage.objects values('fitness-private',$1)",[object(whose)]);
+    await assert.rejects(store(owner),{code:'42501'});
+    await db.query("select set_config('request.headers',$1,false)",[JSON.stringify({'x-garmin-fit-lease':importing.lease})]);
+    await assert.rejects(store(other),{code:'42501'});
+    await store(owner);
+    assert.equal((await db.query('select name from storage.objects')).rows[0].name,object(owner));
+    const baseline=await rpc('read_garmin_live_library',enrichment.id,importing.lease);
+    const newActivity={...run(activityId),sourceHash,provider:{id:providerId,detail:{listSignature:signature,activityTypeDTO:{typeKey:'running'}}}};
+    assert.equal(await rpc('commit_garmin_live_library',enrichment.id,importing.lease,baseline.revision,
+      {[activityId]:newActivity},[],{},[],{[sourceHash]:{key:object(owner)}},{}),true);
+    assert.equal(await rpc('finish_garmin_live_task',enrichment.id,importing.lease,{status:'current',item}),true);
+    await assert.rejects(rpc('read_garmin_live_library',enrichment.id,importing.lease),{code:'42501'});
+    assert.equal((await db.query('select name from storage.objects')).rows.length,0);
+    await db.exec('reset role');
+    await switchOwner(owner);
+    assert.equal((await db.query('select revision from fitness_libraries')).rows[0].revision,9);
+    assert.equal((await snapshot()).legacy.activities[activityId].recordCount,2);
+    assert.equal((await rpc('garmin_live_status',false,false)).pendingActivities.length,0);
+    assert.equal(await rpc('save_garmin_live_feedback',activityId,0,checkin),1);
+    assert.deepEqual((await snapshot()).legacy.feedback[activityId],{complete:true});
+    await db.exec('reset role');
+    await switchOwner(other);
+    assert.equal((await snapshot()).legacy.activities[activityId],undefined);
+    await assert.rejects(rpc('save_garmin_live_feedback',activityId,0,checkin),{code:'PT404'});
   }finally{await db.close();}
 });
 
