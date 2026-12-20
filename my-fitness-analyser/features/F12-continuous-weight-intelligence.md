@@ -11,10 +11,10 @@ comparison also appears in the weight summary.
 Prompt `journal-insight-v4` gives the model relative observations, comparable
 window medians, matched-gap comparisons and the latest reading's influence on the
 smoothed line. The prompt asks the model to investigate several comparisons and
-explain one in plain language. Each refresh uses a different angle from the
-last three and rejects an exact repeat of those headlines. The lesson can
-explain the recorded comparison or use the reviewed
-sources for scale variation, measuring conditions, smoothing and BMI.
+explain one in plain language. Each successful refresh uses a different angle
+from the last three and rejects an exact repeat of those headlines. The lesson
+can explain the recorded comparison or use the reviewed sources for scale
+variation, measuring conditions, smoothing and BMI.
 
 Apply `20261221090000_journal_refresh_context.sql` to pass prior findings across
 changes in the weight record on the legacy route. Existing results remain
@@ -23,6 +23,16 @@ to its last saved finding, so both refresh paths use the same prompt and checks.
 Use `scripts/qualify-analysis-route.mjs weight ergo --send --repeat` with a
 verified gateway configuration to review full replies and repeat an unchanged
 synthetic history.
+
+Before changing the prompt, a live refresh found a faster recent decline but
+paired it with familiar advice about scale fluctuation. In synthetic tests,
+Gemini Flash-Lite sometimes restated a smoothing lesson under a new headline
+or used a trend level as a difference. The revised prompt excludes recent
+angles and lesson sources during generation. The validator rejects level
+references used as differences and keeps the prior finding if an update fails.
+Three successful hosted refreshes on the same data examined smoothing,
+four-week medians versus the range, and short moves with or against the
+trend. One attempt needed a retry. Reload preserved the final insight.
 
 ## Open interpretation · 18 December 2026
 

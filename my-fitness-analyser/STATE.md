@@ -10,10 +10,15 @@ receipt fit the 402 CSS-pixel layout without horizontal overflow.
 Journal uses the same comparison prompt for its existing hosted route and the
 durable worker. The model gets exact comparisons and can teach an applicable
 concept. It chooses a different angle from the recent analyses. Migration
-`20261221090000_journal_refresh_context.sql` is applied in production. See the
+`20261221090000_journal_refresh_context.sql` is applied in production. The
+hosted Journal served the new comparison and generated three distinct findings
+from the same readings. One attempt needed a retry and kept the saved result
+visible. Reload restored the third finding. All 231 prototype tests and both
+`npm run check` and `npm run check:cloud` passed. See the
 [Journal feature record](features/F12-continuous-weight-intelligence.md#weigh-in-feedback-and-insight-variety--21-december-2026).
 
-Next action is to check successive signed-in refreshes on the hosted Journal.
+Next action is to check the receipt on the owner's physical iPhone after a new
+weigh-in.
 
 ## 20 December 2026 · Durable analysis refresh
 
