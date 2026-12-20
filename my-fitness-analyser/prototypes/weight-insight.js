@@ -52,7 +52,8 @@ export function mountWeightInsight({node,data,request,signal}){
   if(state){message='Couldn’t check for an update. Your weight insight is still available.';render();return;}
   node.innerHTML=`<h2>Your weight insight</h2><p role="alert">${esc(e.message)}</p><button type="button" id="retry-weight-ai" class="text-button">Try again</button>`;node.querySelector('#retry-weight-ai')?.addEventListener('click',load);}}}
  async function generate(){if(pendingOwners.has(owner))return;const token=++version;pendingOwners.add(owner);message='';render();try{
- const next=state.asyncRefresh&&state.ticket?state:await request(url,{method:'POST',keepalive:true});
+ const next=state.asyncRefresh&&state.ticket&&(state.ticketExpiresAt??Infinity)>Date.now()?
+  state:await request(url,{method:'POST',keepalive:true});
  const {canEnhance,blocked,...legacyReview}=next;
  const review=next.review??legacyReview;
  if(token!==version)return;

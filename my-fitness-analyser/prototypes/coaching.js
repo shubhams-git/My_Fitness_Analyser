@@ -79,7 +79,8 @@ export async function mountCoaching(root,{signal,owner}={}){
   pendingCoaching.add(owner);
   const token=++request;busy=true;message='Preparing your update…';render();
   try{
-   const next=state.asyncRefresh&&state.ticket?state:await privateJson(url,{method:'POST',keepalive:true});
+   const next=state.asyncRefresh&&state.ticket&&(state.ticketExpiresAt??Infinity)>Date.now()?
+    state:await privateJson(url,{method:'POST',keepalive:true});
    if(token!==request)return;
    state=next;
    if(!next.canEnhance){

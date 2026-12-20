@@ -118,14 +118,17 @@ export async function analysisRefreshStatus(engine,policy,{settings=false,env=pr
     }catch { /* Existing recorded or matching legacy result is still usable. */ }
   }
   const canEnhance=state.canEnhance&&policy.mode==='durable'&&routes.length>0&&policy.revision;
-  let ticket;
+  let ticket,ticketExpiresAt;
   if(canEnhance){
     const envelope={hash:pack.hash,consentRevision:state.consent.revision,revision:policy.revision,
       until:Date.now()+15*60*1000,evidence:kind==='training'?trainingJobEvidence(pack.content,pack.mapping):weightJobEvidence(pack)};
     const body=JSON.stringify(envelope);
-    if(Buffer.byteLength(body)<=42000)ticket=sealGarminKey(body,ticketScope(api.config.owner,kind),signingKey(env));
+    if(Buffer.byteLength(body)<=42000){
+      ticket=sealGarminKey(body,ticketScope(api.config.owner,kind),signingKey(env));
+      ticketExpiresAt=envelope.until;
+    }
   }
-  return {...state,asyncRefresh:true,canEnhance:Boolean(ticket),ticket,job:policy.job??null,previous,
+  return {...state,asyncRefresh:true,canEnhance:Boolean(ticket),ticket,ticketExpiresAt,job:policy.job??null,previous,
     blocked:state.blocked??(ticket?null:'AI is unavailable. Your recorded analysis is ready.')};
 }
 
