@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
-import {analysisRefreshStatus,decodeTrainingDraft,enqueueAnalysisRefresh,runAnalysisRefresh,trainingJobEvidence} from '../cloud/analysis-refresh.mjs';
+import {analysisJobRequest,analysisRefreshStatus,decodeTrainingDraft,enqueueAnalysisRefresh,runAnalysisRefresh,trainingJobEvidence} from '../cloud/analysis-refresh.mjs';
 import {attemptAnalysisRoute} from '../cloud/analysis-routing.mjs';
 import {AI_SHARING_DISCLOSURE} from '../prototypes/analysis-consent.js';
 import {ergoModel} from '../cloud/vercel-coaching.mjs';
@@ -38,6 +38,16 @@ test('workout provider input contains only unresolved checked notation and coded
   const rows=unresolvedLiftRows(value,input);
   assert.deepEqual(rows.map(({index,load,peerPerHand})=>({index,load,peerPerHand})),
     [{index:2,load:'10',peerPerHand:true},{index:4,load:'2 x 12 db',peerPerHand:true}]);
+});
+
+test('a Journal finding survives an invalid lesson and rejects personal body-composition claims',()=>{
+  const id='latest.vsTrend',facts=[{id,value:0.4,unit:'kg'}];
+  const job=analysisJobRequest('weight',{facts,observations:[['reading.1',0,72.2,71.8]]});
+  const finding={headline:'An uptick above the trend',interpretation:'The latest reading sits above the smoothed line.',
+    evidenceFactIds:[id],lesson:{title:'Bad',body:'This is your muscle gain.',source:null}};
+  assert.equal(job.ergoMaxTokens,6144);
+  assert.equal(job.decode(JSON.stringify(finding)).lesson,null);
+  assert.throws(()=>job.decode(JSON.stringify({...finding,interpretation:'This is your muscle gain.'})),{code:'evidence',field:'claim'});
 });
 
 test('provider cooldown skips the request and Retry-After is preserved without logging provider bodies',async()=>{

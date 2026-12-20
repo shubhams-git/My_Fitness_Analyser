@@ -115,6 +115,7 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
     attempt.outputTokens = tokenCount(result.usage?.completion_tokens);
     attempt.reasoningTokens = tokenCount(result.usage?.completion_tokens_details?.reasoning_tokens);
 
+    if(!complete&&!deadline)return finish('Vercel Ergo did not return a complete response.');
     if (/^gen_[a-z0-9]+$/i.test(result.id ?? '')) {
       attempt.generationId = result.id;
       const receiptSignal = phaseSignal(18000);
