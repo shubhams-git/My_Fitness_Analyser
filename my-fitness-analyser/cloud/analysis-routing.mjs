@@ -13,7 +13,7 @@ const explanations={ unavailable:'Approved provider route unavailable.', 'rate-l
   timeout:'Provider timed out.', upstream:'Provider request failed.', credits:'Free credits could not be confirmed.',
   receipt:'Gateway credit receipt could not be verified.', incomplete:'Provider response was incomplete.',
   schema:'Response did not match the format.', evidence:'Response failed evidence checks.', cancelled:'Analysis permission or evidence changed.',
-  configuration:'No approved credential is available.', cooldown:'Provider cooldown is active.' };
+  configuration:'No approved credential is available.', cooldown:'Provider cooldown is active.', credential:'Provider credential or policy rejected the request.' };
 
 export function configuredAnalysisRoutes(kind, approved, env){
   const keys=openRouterKeys(env);
@@ -44,7 +44,7 @@ export async function attemptAnalysisRoute(id,{payload,decode,allowed=async()=>t
     let content;
     if (id==='ergo'){
       const result=await requestErgo({key:env.AI_GATEWAY_API_KEY?.trim(),billingVerified:env.FITNESS_VERCEL_FREE_GATEWAY_VERIFIED==='1',
-        fetcher,allowed,signal,requestTimeout:32000,maxTokens:payload.max_tokens,reasoning:'low',
+        fetcher,allowed,signal,requestTimeout:40000,maxTokens:payload.max_tokens,reasoning:'low',
         messages:payload.messages,responseFormat:payload.response_format,
         reserve:async (available,maximum)=>{const ok=await reserve(id,available,maximum);trace.sent=ok;return ok;}});
       const {error,retryAfter:delay,...info}=result.attempt;
@@ -52,6 +52,7 @@ export async function attemptAnalysisRoute(id,{payload,decode,allowed=async()=>t
       Object.assign(trace,info);
       if (error){
         const code=trace.httpStatus===429?'rate-limited':trace.httpStatus===402?'credits':trace.httpStatus>=500?'upstream':
+          [401,403].includes(trace.httpStatus)?'credential':
           /receipt|bounded credit cost/.test(error)?'receipt':/credit|pricing/.test(error)?'credits':/changed/.test(error)?'cancelled':
           /timed out/.test(error)?'timeout':/complete response/.test(error)?'incomplete':'unavailable';
         return finish(code);
@@ -69,7 +70,8 @@ export async function attemptAnalysisRoute(id,{payload,decode,allowed=async()=>t
       trace.httpStatus=response.status;
       const header=response.headers.get('retry-after');
       if(header)retryAfter=/^\d+$/.test(header)?Number(header):Math.ceil((Date.parse(header)-Date.now())/1000);
-      if(!response.ok)return finish(response.status===429?'rate-limited':response.status===402?'credits':response.status>=500?'upstream':'unavailable');
+      if(!response.ok)return finish(response.status===429?'rate-limited':response.status===402?'credits':response.status>=500?'upstream':
+        [401,403].includes(response.status)?'credential':response.status===400?'configuration':'unavailable');
       const result=await response.json();
       const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
       trace.inputTokens=count(result.usage?.prompt_tokens);

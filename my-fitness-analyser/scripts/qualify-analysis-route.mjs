@@ -18,7 +18,7 @@ const trainingCases=[scenario('single-run',1,4),scenario('two-runs',2,2),scenari
   scenario('upcoming-event',10,1,false,true,true),scenario('event-thin-history',2,3,false,false,true)].map(test=>{
   const data=syntheticCoachingFixture({anchor,runLimit:test.runLimit,recoveryEvery:test.recoveryEvery});
   if(test.eventGoal)data.coachingPreferences={event};
-  const goalVersions=test.goal?[{kind:'weekly-distance',effectiveFrom:'2026-12-14',revision:1,distanceM:16000}]:[];
+  const goalVersions=test.goal?[{kind:'weekly-distance',effectiveFrom:'2026-12-14',revision:1,target:16000}]:[];
   const pack=coachingEvidence(data,{anchor,decisionEvidence:true,wholeTraining:true,includeRecovery:test.includeRecovery,goalVersions});
   return {name:test.name,evidence:trainingJobEvidence(pack.content,pack.mapping)};
 });
@@ -37,24 +37,27 @@ if(!configuredAnalysisRoutes(kind,[route],process.env).includes(route))throw new
 
 // Keep the conservative total exposure below both the observed free credit
 // balance and this synthetic run's ceiling. Calls are deliberately sequential.
-let reserved=0,valid=0,attempted=0;
+let reserved=0,hold=0,valid=0,attempted=0;
 const reserve=async (_id,available,maximum)=>{
   if(route!=='ergo')return true;
   if(!Number.isFinite(maximum)||reserved+maximum>Math.min(available,0.40))return false;
-  reserved+=maximum;
+  hold=maximum;reserved+=hold;
   return true;
 };
 const cases=kind==='training'?trainingCases:weightCases;
 for (const {name,evidence} of cases){
+  hold=0;
   const {payload,decode}=analysisJobRequest(kind,evidence);
   const result=await attemptAnalysisRoute(route,{payload,decode,reserve,signal:AbortSignal.timeout(57000)});
+  if(hold&&Number.isFinite(result.trace.creditCostUsd))reserved+=result.trace.creditCostUsd-hold;
   attempted++;
   if(result.trace.code==='valid')valid++;
   const example=result.value&&kind==='training'?{headline:result.value.headline,action:result.value.nextAction,signal:result.value.signalFactId}:
     result.value?{headline:result.value.headline,facts:result.value.evidenceFactIds}:undefined;
   console.log(JSON.stringify({case:name,code:result.trace.code,field:result.trace.field,elapsedMs:result.trace.elapsedMs,
+    httpStatus:result.trace.httpStatus,finishReason:result.trace.finishReason,
     ...(result.trace.creditCostUsd!=null?{credits:result.trace.creditCostUsd}:{}),example}));
-  if(['unavailable','rate-limited','credits','configuration'].includes(result.trace.code))break;
+  if(['unavailable','rate-limited','credits','configuration','credential'].includes(result.trace.code))break;
 }
 const passed=attempted===cases.length&&valid/cases.length>=0.9;
 console.log(JSON.stringify({kind,route,attempted,valid,expected:cases.length,passed}));

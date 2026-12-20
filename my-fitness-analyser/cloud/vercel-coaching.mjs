@@ -109,12 +109,12 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
     if (!response.ok) return finish(`Vercel Ergo returned HTTP ${response.status}.`);
     const result = await response.json();
     const choice = result.choices?.[0];
+    const complete=!result.error&&result.model===ergoModel&&choice?.finish_reason==='stop'&&typeof choice.message?.content==='string';
+    if(['stop','length','content_filter','tool_calls'].includes(choice?.finish_reason))attempt.finishReason=choice.finish_reason;
     attempt.inputTokens = tokenCount(result.usage?.prompt_tokens);
     attempt.outputTokens = tokenCount(result.usage?.completion_tokens);
     attempt.reasoningTokens = tokenCount(result.usage?.completion_tokens_details?.reasoning_tokens);
 
-    if (result.error || result.model !== ergoModel || choice?.finish_reason !== 'stop' || typeof choice.message?.content !== 'string')
-      return finish('Vercel Ergo did not return a complete response.');
     if (/^gen_[a-z0-9]+$/i.test(result.id ?? '')) {
       attempt.generationId = result.id;
       const receiptSignal = phaseSignal(18000);
@@ -136,6 +136,7 @@ export async function requestErgo({ key, billingVerified, fetcher = fetch, allow
         if (Number.isFinite(usage.total_cost) && usage.total_cost >= 0) attempt.creditCostUsd = usage.total_cost;
       }
     }
+    if(!complete)return finish('Vercel Ergo did not return a complete response.');
     if (attempt.creditCostUsd === null || attempt.creditCostUsd > maximum)
       return finish('Vercel did not confirm the expected system route and bounded credit cost.');
     return finish(null, choice.message.content);

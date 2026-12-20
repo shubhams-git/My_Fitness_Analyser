@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
-import {analysisRefreshStatus,decodeTrainingDraft,enqueueAnalysisRefresh,runAnalysisRefresh} from '../cloud/analysis-refresh.mjs';
+import {analysisRefreshStatus,decodeTrainingDraft,enqueueAnalysisRefresh,runAnalysisRefresh,trainingJobEvidence} from '../cloud/analysis-refresh.mjs';
 import {attemptAnalysisRoute} from '../cloud/analysis-routing.mjs';
 import {AI_SHARING_DISCLOSURE} from '../prototypes/analysis-consent.js';
 import {ergoModel} from '../cloud/vercel-coaching.mjs';
@@ -24,6 +24,9 @@ test('an invalid optional field never hides valid coaching and invented core evi
   assert.deepEqual(decodeTrainingDraft(JSON.stringify(optional),task),{...draft,cue:'',findings:[],insight:null});
   assert.throws(()=>decodeTrainingDraft(JSON.stringify({...draft,nextAction:'Run 50 kilometres.'}),task),{code:'evidence',field:'nextAction'});
   assert.throws(()=>decodeTrainingDraft('broken',task),{code:'schema',field:'json'});
+  const evidence=trainingJobEvidence({...context.pack.content,goalContext:{event:{name:'Private event title',distanceM:10000,daysAway:7}}},{});
+  assert.equal(evidence.input.goalContext.event.daysAway,7);
+  assert.doesNotMatch(JSON.stringify(evidence.input),/Private event title/);
 });
 
 test('workout provider input contains only unresolved checked notation and coded neighbour evidence',()=>{
@@ -111,7 +114,7 @@ test('a durable job recovers without a tab, preserves a saved brief on the scree
     await use(other);assert.equal((await view(first.jobId)).job,null);
     await assert.rejects(enqueueAnalysisRefresh({...api,config:{owner:other}},'training',{ticket:pending.ticket,evidenceHash:hash},env),{status:400});
     await process({attempt:async(id,{payload,decode,reserve})=>{
-      assert.equal(payload.max_tokens,4096);
+      assert.equal(payload.max_tokens,8192);
       assert.equal(await reserve(id,4.5,0.04),true);
       return {value:decode(JSON.stringify(draft)),trace:{sent:true,model:ergoModel,code:'valid'},retrySeconds:0};
     }});
